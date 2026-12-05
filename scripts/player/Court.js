@@ -1,5 +1,6 @@
 import { supabase } from "../supabase/supabaseClient.js";
 import { saveLog } from "../sysAdmin/sysLogs.js";
+import { buildReceiptCanvas, buildReceiptHtml, buildReceiptPdf, downloadBlob, getReceiptNumber } from "./receipt.js";
 
 // ─── STATE ───
 let isHomeowner = false;
@@ -24,6 +25,12 @@ let idleTimer = null;
 const IDLE_TIME_LIMIT = 30000;
 
 const businessHoursCache = {};
+
+// ─── PAYMENT OPTION STATE ───
+const DP_RATE = 0.5;
+let paymentType = 'full';
+let paymentTotal = 0;
+let lastReceipt = null;
 
 // ─── SLOT HOLD STATE ───
 const HOLD_MINUTES = 10;
@@ -346,6 +353,41 @@ async function checkForPromotedHold() {
     if (data) await resumePromotedHold(data);
 }
 
+// ─── PAYMENT OPTION ───
+function roundMoney(value) {
+    return Math.round(value * 100) / 100;
+}
+
+function getAmountDue(total, type = paymentType) {
+    if (type === 'dp') return roundMoney(total * DP_RATE);
+    return total;
+}
+
+function getSelectedPaymentType() {
+    const checked = document.querySelector('input[name="paymentType"]:checked');
+    return checked ? checked.value : 'full';
+}
+
+function resetPaymentType() {
+    paymentType = 'full';
+    const fullRadio = document.querySelector('input[name="paymentType"][value="full"]');
+    if (fullRadio) fullRadio.checked = true;
+}
+
+function renderPaymentSummary() {
+    const isDP = paymentType === 'dp';
+    const due = getAmountDue(paymentTotal);
+    const balance = roundMoney(paymentTotal - due);
+
+    document.getElementById('qrTotal').innerText = `₱${paymentTotal.toFixed(2)}`;
+    document.getElementById('qrAmount').innerText = `₱${due.toFixed(2)}`;
+    document.getElementById('qrBalance').innerText = `₱${balance.toFixed(2)}`;
+    document.getElementById('qrBalanceRow').style.display = isDP ? 'block' : 'none';
+    document.getElementById('qrAmountLabel').innerText = isDP
+        ? 'Down payment to pay now:'
+        : 'Amount to pay now:';
+}
+
 // ─── PAYMENT QR ───
 async function loadAdminQR() {
     const { data, error } = await supabase
@@ -373,7 +415,9 @@ async function openPaymentStep(paymentMethod, total) {
             return false;
         }
         renderPaymentQR();
-        document.getElementById('qrAmount').innerText = `₱${total.toFixed(2)}`;
+        resetPaymentType();
+        paymentTotal = total;
+        renderPaymentSummary();
         openModal(qrModal);
         return true;
     }
@@ -905,6 +949,13 @@ async function showQueueConflictModal(paymentMethod, total, startTime, endTime, 
 
 // ─── QR MODAL LISTENERS ───
 function setupQRModalListeners() {
+    document.querySelectorAll('input[name="paymentType"]').forEach(radio => {
+        radio.addEventListener('change', () => {
+            paymentType = getSelectedPaymentType();
+            renderPaymentSummary();
+        });
+    });
+
     const fileInput      = document.getElementById('paymentScreenshot');
     const previewWrapper = document.getElementById('uploadPreviewWrapper');
     const previewImg     = document.getElementById('uploadPreview');
@@ -1089,6 +1140,8 @@ function setupEventListeners() {
 
         if (hasError) return;
 
+        paymentType = getSelectedPaymentType();
+
         closeModal(qrModal);
         const duration = selectedSlots.length - 1;
         const total = duration * getRate();
@@ -1103,6 +1156,36 @@ function setupEventListeners() {
     };
 
     document.getElementById('btnDone').onclick = () => location.reload();
+
+    document.getElementById('btnSaveImage').onclick = () => {
+        if (!lastReceipt) return;
+
+        try {
+            const { data, receiptNo } = lastReceipt;
+            const canvas = buildReceiptCanvas(data);
+
+            canvas.toBlob(blob => {
+                if (blob) downloadBlob(blob, `Southpoint-Receipt-${receiptNo}.png`);
+            }, 'image/png');
+        } catch (err) {
+            console.error('Could not save the receipt image:', err);
+            showAlert("Could not save the receipt image. Please take a screenshot instead.", "error");
+        }
+    };
+
+    document.getElementById('btnSavePdf').onclick = () => {
+        if (!lastReceipt) return;
+
+        try {
+            const { data, receiptNo } = lastReceipt;
+            const canvas = buildReceiptCanvas(data);
+
+            downloadBlob(buildReceiptPdf(canvas), `Southpoint-Receipt-${receiptNo}.pdf`);
+        } catch (err) {
+            console.error('Could not save the receipt PDF:', err);
+            showAlert("Could not save the receipt PDF. Please take a screenshot instead.", "error");
+        }
+    };
 
     document.getElementById('btnConfirm').onclick = async () => {
         if (selectedSlots.length < 2) {
@@ -1136,6 +1219,24 @@ function showStrictPolicyConfirmationModal(paymentMethod, total, referenceNumber
     const endTime = selectedSlots[selectedSlots.length - 1];
     const duration = selectedSlots.length - 1;
 
+    const isDP = paymentMethod === 'E-wallet' && paymentType === 'dp';
+    const dueNow = isDP ? getAmountDue(total, 'dp') : total;
+    const balance = roundMoney(total - dueNow);
+
+    const amountLines = isDP ? `
+                <p style="margin:0 0 4px 0;"><strong>Total Amount:</strong> ₱${total.toFixed(2)}</p>
+                <p style="margin:0 0 4px 0;"><strong>Down Payment (50%) paying now:</strong> ₱${dueNow.toFixed(2)} (${paymentMethod})</p>
+                <p style="margin:0;"><strong>Balance at the counter:</strong> ₱${balance.toFixed(2)}</p>
+    ` : `
+                <p style="margin:0;"><strong>Total Amount:</strong> ₱${total.toFixed(2)} (${paymentMethod})</p>
+    `;
+
+    const balanceNote = isDP ? `
+            <p style="font-size:12px; color:#6b7280; text-align:left; margin-bottom:8px; line-height:1.4;">
+                The remaining balance of <strong>₱${balance.toFixed(2)}</strong> must be paid at the counter.
+            </p>
+    ` : '';
+
     policyModal.innerHTML = `
         <div class="modal-content" style="max-width: 480px; text-align: center;">
             <div style="font-size:45px; color:#ef4444; margin-bottom:8px;">
@@ -1150,8 +1251,10 @@ function showStrictPolicyConfirmationModal(paymentMethod, total, referenceNumber
                 <p style="margin:0 0 4px 0;"><strong>Court:</strong> ${selectedCourt.name}</p>
                 <p style="margin:0 0 4px 0;"><strong>Date:</strong> ${dateInput.value}</p>
                 <p style="margin:0 0 4px 0;"><strong>Time Slot:</strong> ${startTime} – ${endTime} (${duration}hr/s)</p>
-                <p style="margin:0;"><strong>Total Amount:</strong> ₱${total.toFixed(2)} (${paymentMethod})</p>
+                ${amountLines}
             </div>
+
+            ${balanceNote}
 
             <p style="font-size:12px; color:#6b7280; text-align:left; margin-bottom:16px; line-height:1.4;">
                 Please arrive <strong>15-10 minutes before your booked time</strong>. Failure to arrive on time will result in the <strong>forfeiture of your slot with strictly NO REFUND</strong>.
@@ -1756,11 +1859,15 @@ async function saveReservation(paymentMethod, referenceNumber = null, file = nul
         if (referenceNumber) reservationFields.reference_number = referenceNumber;
         if (screenshot_url) reservationFields.payment_screenshot = screenshot_url;
         if (paymentMethod === 'E-wallet') reservationFields.payment_qr_id = adminQR.id;
+        reservationFields.payment_type = paymentMethod === 'E-wallet' ? paymentType : null;
 
         let error = null;
         let holdLost = false;
+        let savedReservationId = null;
 
         if (heldReservationId) {
+            savedReservationId = heldReservationId;
+
             const { data: updatedRows, error: updateError } = await supabase
                 .from('reservations')
                 .update({ ...reservationFields, hold_expires_at: null })
@@ -1771,7 +1878,7 @@ async function saveReservation(paymentMethod, referenceNumber = null, file = nul
             error = updateError;
             holdLost = !updateError && (!updatedRows || updatedRows.length === 0);
         } else {
-            const { error: insertError } = await supabase.from('reservations').insert({
+            const { data: insertedRow, error: insertError } = await supabase.from('reservations').insert({
                 user_id: currentUser.id,
                 court_id: selectedCourt.id,
                 reservation_date: dateInput.value,
@@ -1779,9 +1886,10 @@ async function saveReservation(paymentMethod, referenceNumber = null, file = nul
                 end_time: endTime,
                 duration_hours: duration,
                 ...reservationFields
-            });
+            }).select('id').single();
 
             error = insertError;
+            savedReservationId = insertedRow?.id ?? null;
         }
 
         if (error || holdLost) {
@@ -1823,7 +1931,7 @@ async function saveReservation(paymentMethod, referenceNumber = null, file = nul
         }
 
         clearHoldState();
-        showSuccess(paymentMethod, total, referenceNumber);
+        await showSuccess(paymentMethod, total, referenceNumber, savedReservationId);
     } finally {
         isSaving = false;
     }
@@ -1852,6 +1960,12 @@ async function joinQueue(paymentMethod, total, startTime, endTime, duration) {
 }
 
 function showSuccessQueue(startTime, endTime, duration, total) {
+    lastReceipt = null;
+    document.getElementById('successIcon').style.display = '';
+    document.getElementById('successTitle').style.display = '';
+    document.getElementById('successTitle').innerText = 'You Are in the Queue';
+    document.getElementById('receiptWrapper').style.display = 'none';
+    document.getElementById('successDetails').style.display = '';
     document.getElementById('successDetails').innerHTML = `
         <p><strong>Status:</strong> <span style="color:#f59e0b;font-weight:bold;">Queued</span></p>
         <p><strong>Court:</strong> ${selectedCourt.name}</p>
@@ -1862,22 +1976,113 @@ function showSuccessQueue(startTime, endTime, duration, total) {
     openModal(successModal);
 }
 
-function showSuccess(method, total, referenceNumber = null) {
+async function getPlayerDisplayName() {
+    const { data } = await supabase
+        .from('profiles')
+        .select('full_name, username')
+        .eq('id', currentUser.id)
+        .maybeSingle();
+
+    return data?.full_name || data?.username || currentUser.email || 'Player';
+}
+
+function renderSuccessFallback(method, total, referenceNumber) {
     const duration = selectedSlots.length - 1;
     const startTime = selectedSlots[0];
     const endTime = selectedSlots[selectedSlots.length - 1];
+
+    const isDP = method === 'E-wallet' && paymentType === 'dp';
+    const dueNow = isDP ? getAmountDue(total, 'dp') : total;
+    const balance = roundMoney(total - dueNow);
 
     document.getElementById('successDetails').innerHTML = `
         <p><strong>Court:</strong> ${selectedCourt.name}</p>
         <p><strong>Date:</strong> ${dateInput.value}</p>
         <p><strong>Time:</strong> ${startTime} – ${endTime} (${duration}hr/s)</p>
         <p><strong>Total Amount:</strong> ₱${total.toFixed(2)}</p>
+        ${isDP ? `
+            <p><strong>Down Payment (50%):</strong> ₱${dueNow.toFixed(2)}</p>
+            <p><strong>Balance at the counter:</strong> ₱${balance.toFixed(2)}</p>
+        ` : ''}
         <p><strong>Payment Method:</strong> ${method}</p>
         ${referenceNumber ? `<p><strong>Ref No.:</strong> ${referenceNumber}</p>` : ''}
     `;
-
-    openModal(successModal);
 }
+
+async function showSuccess(method, total, referenceNumber = null, reservationId = null) {
+    const icon = document.getElementById('successIcon');
+    const title = document.getElementById('successTitle');
+    const details = document.getElementById('successDetails');
+    const wrapper = document.getElementById('receiptWrapper');
+    const view = document.getElementById('receiptView');
+    const isEwallet = method === 'E-wallet';
+
+    renderSuccessFallback(method, total, referenceNumber);
+
+    try {
+        const playerName = await getPlayerDisplayName();
+        const receiptNo = getReceiptNumber(reservationId);
+
+        const data = {
+            id: reservationId,
+            receipt_no: receiptNo,
+            player_name: playerName,
+            court_name: selectedCourt.name,
+            reservation_date: dateInput.value,
+            start_time: selectedSlots[0],
+            end_time: selectedSlots[selectedSlots.length - 1],
+            duration_hours: selectedSlots.length - 1,
+            payment_method: method,
+            payment_type: isEwallet ? paymentType : null,
+            total_amount: total,
+            reference_number: referenceNumber,
+            status: isEwallet ? 'pending_verification' : 'pending'
+        };
+
+        view.innerHTML = buildReceiptHtml(data);
+        lastReceipt = { data, receiptNo };
+
+        icon.style.display = 'none';
+        title.style.display = 'none';
+        details.style.display = 'none';
+        wrapper.style.display = 'block';
+    } catch (err) {
+        console.error('Receipt could not be generated:', err);
+        lastReceipt = null;
+
+        icon.style.display = '';
+        title.style.display = '';
+        title.innerText = 'Reservation Confirmed!';
+        details.style.display = '';
+        wrapper.style.display = 'none';
+    }
+
+    successLocked = true;
+    openModal(successModal);
+
+    const modalContent = successModal.querySelector('.modal-content');
+    if (modalContent) modalContent.scrollTop = 0;
+}
+
+let successLocked = false;
+
+successModal.addEventListener('click', (e) => {
+    if (successLocked && e.target === successModal) {
+        e.stopImmediatePropagation();
+        e.stopPropagation();
+    }
+}, true);
+
+document.addEventListener('keydown', (e) => {
+    if (successLocked && e.key === 'Escape') {
+        e.stopImmediatePropagation();
+        e.preventDefault();
+    }
+}, true);
+
+document.getElementById('btnDone').addEventListener('click', () => {
+    successLocked = false;
+});
 
 // ─── ISSUE REPORTS ───
 function openPlayerIssueModal(courtId, courtName) {
@@ -1890,14 +2095,27 @@ function closePlayerIssueModal() {
     closeModal(document.getElementById("playerIssueModal"));
 }
 
+function togglePlayerIssueDescription() {
+    const type = document.getElementById("playerIssueType").value;
+    const field = document.getElementById("playerIssueDescriptionField");
+    const textarea = document.getElementById("playerIssueDescription");
+
+    const show = type === "other";
+    field.style.display = show ? "" : "none";
+
+    if (!show) textarea.value = "";
+}
+
 async function submitPlayerIssue() {
     const issueType = document.getElementById("playerIssueType").value;
-    const description = document.getElementById("playerIssueDescription").value.trim();
+    const typed = document.getElementById("playerIssueDescription").value.trim();
 
-    if (!description) {
-        showAlert("Please enter a description.", "warning");
+    if (issueType === "other" && typed.length < 3) {
+        showAlert("Please describe the issue.", "warning");
         return;
     }
+
+    const description = issueType === "other" ? typed : null;
 
     const { error } = await supabase.from("court_issues").insert({
         court_id: selectedIssueCourtId,
@@ -1938,5 +2156,6 @@ window.handleSlotClick = handleSlotClick;
 window.openPlayerIssueModal = openPlayerIssueModal;
 window.closePlayerIssueModal = closePlayerIssueModal;
 window.submitPlayerIssue = submitPlayerIssue;
+window.togglePlayerIssueDescription = togglePlayerIssueDescription;
 
 init();

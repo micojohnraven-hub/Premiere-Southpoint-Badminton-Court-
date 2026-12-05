@@ -84,15 +84,9 @@
                 <p>Manage court names, availability, and current status.</p>
             </div>
             <div class="court-area">
-                <div class="toolbar">
-                    <div class="view-pill"><i class='bx bx-list-ul'></i> Live Court View</div>
-                    <div class="search-wrapper">
-                        <i class='bx bx-search'></i>
-                        <input type="text" id="courtSearch" placeholder="Search courts...">
-                        <button class="filter-ico"><i class='bx bx-slider-alt'></i></button>
-                    </div>
+                <div class="court-main">
+                    <div class="court-grid" id="courtGrid"></div>
                 </div>
-                <div class="court-grid" id="courtGrid"></div>
             </div>
         </div>
     </main>
@@ -189,6 +183,42 @@
                 <button class="m-btn-confirm" onclick="saveNewCourt()">
                     Add Court
                 </button>
+            </div>
+        </div>
+    </div>
+
+    <div id="cancelResModal" class="modal-overlay">
+        <div class="modal-card" style="max-width:480px;max-height:92vh;overflow-y:auto;">
+            <h3>Cancel Reservation</h3>
+            <div id="cancelResDetails" style="margin:8px 0 14px;"></div>
+
+            <div class="modal-form">
+                <label for="cancelResCategory">Cancellation category</label>
+                <select id="cancelResCategory"
+                    style="width:100%;padding:10px;border:1px solid #d1d5db;border-radius:8px;font-family:inherit;font-size:14px;">
+                    <option value="">Select a category...</option>
+                    <option value="management">Cancelled by management (court unavailable or schedule conflict)</option>
+                    <option value="player_request">Player request</option>
+                    <option value="reschedule_request">Reschedule request</option>
+                    <option value="medical_approved">Medical emergency</option>
+                    <option value="other">Other</option>
+                </select>
+                <p id="cancelResOutcome" style="font-size:12px;color:#6b7280;margin:6px 0 12px;line-height:1.5;"></p>
+
+                <label for="cancelResReason">Reason (required)</label>
+                <textarea id="cancelResReason" rows="3"
+                    placeholder="Explain why this reservation is being cancelled..."
+                    style="width:100%;padding:10px;border:1px solid #d1d5db;border-radius:8px;font-family:inherit;font-size:14px;resize:vertical;box-sizing:border-box;"></textarea>
+            </div>
+
+            <p style="font-size:12px;color:#6b7280;margin:10px 0 0;line-height:1.5;">
+                Refunds are handled by the owner outside the system. The player is notified of the outcome automatically.
+            </p>
+
+            <div class="modal-footer">
+                <button class="m-btn-cancel" onclick="closeCancelReservationModal()">Keep Reservation</button>
+                <button class="m-btn-confirm danger" id="cancelResConfirmBtn"
+                    onclick="confirmCancelReservation()">Cancel Reservation</button>
             </div>
         </div>
     </div>

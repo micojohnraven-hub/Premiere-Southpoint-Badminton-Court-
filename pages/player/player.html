@@ -81,46 +81,44 @@
                 <h1>Player Profile</h1>
                 <p>Manage your personal stats and training progress</p>
             </div>
-        </div>
 
-        <div class="container">
-            <div class="card profile-hero" id="heroSection">
-                <div class="avatar-wrapper" id="avatarTrigger">
-                    <img src="" id="avatarPreview" alt="Player avatar">
-                    <div class="avatar-placeholder">
-                        <i class="bx bx-user"></i>
-                    </div>
+            <div class="header-tools">
+                <div class="header-clock" aria-live="off">
+                    <span class="clock-time" id="clockTime">--:--:--</span>
+                    <span class="clock-date" id="clockDate">&nbsp;</span>
                 </div>
 
-                <div class="profile-info">
-                    <!-- LEFT: name -->
-                    <div class="profile-main">
-                        <div class="name-section">
-                            <h2 id="userHeadline"></h2>
-                            <h1 id="userName">Loading...</h1>
-                            <p id="userSubHeadline"></p>
-                            <span class="badge-sub" id="userMeta">Player</span>
-                        </div>
-                    </div>
+                <div class="account-menu" id="accountMenu">
+                    <button type="button" class="account-chip" id="accountChip" aria-haspopup="menu"
+                        aria-expanded="false" aria-controls="accountDropdown">
+                        <span class="avatar-slot chip-avatar">
+                            <img class="js-avatar-img" alt="">
+                            <i class="bx bx-user avatar-fallback"></i>
+                        </span>
+                        <span class="chip-name" id="chipName">Loading...</span>
+                        <i class="bx bx-chevron-down chip-caret"></i>
+                    </button>
 
-                    <!-- RIGHT: email + level -->
-                    <div class="profile-side">
-                        <p class="location" id="userEmail">
-                            <i class="bx bx-envelope"></i> Loading...
-                        </p>
-
-                        <div class="level-tag">
-                            <span class="lvl-num" id="playerLevelBadge">Loading...</span>
-                            <span class="winrate-badge" id="playerWinrateBadge">
-                                <p>Win Rate:</p>
-                                <span id="winrateValue"></span>
-                            </span>
+                    <div class="account-dropdown" id="accountDropdown" role="menu">
+                        <div class="dropdown-head">
+                            <strong id="dropName">Loading...</strong>
+                            <span id="dropEmail"></span>
+                            <span class="lvl-num lvl-sm js-level-badge"></span>
                         </div>
+                        <button type="button" role="menuitem" class="dropdown-item" data-account-action="view">
+                            <i class="bx bx-user"></i>
+                            <span>View Profile</span>
+                        </button>
+                        <button type="button" role="menuitem" class="dropdown-item" data-account-action="edit">
+                            <i class="bx bx-edit"></i>
+                            <span>Edit Profile</span>
+                        </button>
                     </div>
                 </div>
             </div>
+        </div>
 
-
+        <div class="container">
             <div class="dashboard-grid">
                 <section class="card">
                     <h3 class="card-title">
@@ -174,6 +172,116 @@
             </div>
         </div>
     </section>
+
+    <div id="profileModal" class="modal-overlay">
+        <div class="modal-box profile-modal" id="profileModalBox" role="dialog" aria-modal="true"
+            aria-labelledby="profileModalTitle">
+            <div class="modal-header">
+                <h2 id="profileModalTitle">My Profile</h2>
+                <button type="button" class="modal-close-btn" id="profileModalClose" aria-label="Close">
+                    <i class="bx bx-x"></i>
+                </button>
+            </div>
+
+            <div class="modal-body">
+                <div class="profile-modal-top">
+                    <div class="avatar-wrapper avatar-slot">
+                        <img class="js-avatar-img" alt="Player avatar">
+                        <i class="bx bx-user avatar-fallback"></i>
+                    </div>
+
+                    <button type="button" class="avatar-change-btn" id="avatarChangeBtn">
+                        <i class="bx bx-camera"></i>
+                        <span>Change photo</span>
+                    </button>
+                    <input type="file" id="avatarInput" accept="image/png,image/jpeg,image/webp" hidden>
+                </div>
+
+                <div class="profile-view-fields">
+                    <h3 id="viewName">Loading...</h3>
+                    <p class="view-email" id="viewEmail"></p>
+
+                    <div class="profile-stats">
+                        <div class="stat-box">
+                            <span class="stat-label">Level</span>
+                            <span class="lvl-num js-level-badge"></span>
+                        </div>
+                        <div class="stat-box">
+                            <span class="stat-label">Win Rate</span>
+                            <span class="stat-value" id="viewWinrate">—</span>
+                        </div>
+                    </div>
+
+                    <dl class="profile-details">
+                        <div>
+                            <dt>Username</dt>
+                            <dd id="viewUsername">—</dd>
+                        </div>
+                        <div>
+                            <dt>Gender</dt>
+                            <dd id="viewGender">—</dd>
+                        </div>
+                        <div>
+                            <dt>Phone</dt>
+                            <dd id="viewPhone">—</dd>
+                        </div>
+                    </dl>
+                </div>
+
+                <form class="profile-form" id="profileForm" novalidate>
+                    <div class="form-row">
+                        <div class="form-field">
+                            <label for="profileNameInput">Full name</label>
+                            <input type="text" id="profileNameInput" maxlength="80" autocomplete="name">
+                        </div>
+
+                        <div class="form-field">
+                            <label for="profileUsernameInput">Username</label>
+                            <input type="text" id="profileUsernameInput" maxlength="30" placeholder="Username"
+                                autocomplete="username">
+                        </div>
+                    </div>
+
+                    <div class="form-field">
+                        <label for="profileEmailInput">Email address</label>
+                        <input type="email" id="profileEmailInput" readonly>
+                        <small>Your email is tied to your login and can't be changed here.</small>
+                    </div>
+
+                    <div class="form-row">
+                        <div class="form-field">
+                            <label for="profileGenderInput">Gender</label>
+                            <select id="profileGenderInput">
+                                <option value="">Select gender</option>
+                                <option value="male">Male</option>
+                                <option value="female">Female</option>
+                            </select>
+                        </div>
+
+                        <div class="form-field">
+                            <label for="profilePhoneInput">Phone number</label>
+                            <input type="tel" id="profilePhoneInput" maxlength="13" inputmode="tel"
+                                placeholder="09XXXXXXXXX" autocomplete="tel">
+                            <small>Use 09XXXXXXXXX or +639XXXXXXXXX.</small>
+                        </div>
+                    </div>
+
+                    <p class="form-message" id="profileFormMsg" role="alert"></p>
+                </form>
+            </div>
+
+            <div class="modal-footer">
+                <div class="footer-view">
+                    <button type="button" class="btn-cancel-pay" id="profileCloseBtn">Close</button>
+                    <button type="button" class="btn-primary" id="profileEditBtn">Edit profile</button>
+                </div>
+                <div class="footer-edit">
+                    <button type="button" class="btn-cancel-pay" id="profileCancelBtn">Cancel</button>
+                    <button type="submit" class="btn-primary" id="profileSaveBtn" form="profileForm">Save changes</button>
+                </div>
+            </div>
+        </div>
+    </div>
 
     <div id="assessmentDetailModal" class="modal-overlay" style="display:none;">
         <div class="modal-box">
@@ -239,7 +347,6 @@
         import { checkAccess } from "../../scripts/shared/authGuard.js";
         checkAccess(["player"]);
     </script>
-
 
     <script src="../../scripts/player/PlayerSidebar.js"></script>
     <script type="module" src="../../scripts/player/Player.js"></script>

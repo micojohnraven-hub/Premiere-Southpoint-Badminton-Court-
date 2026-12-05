@@ -116,6 +116,9 @@ import { supabase } from "../supabase/supabaseClient.js";
         const batchDateInput = document.getElementById("batchDate");
         if (batchDateInput) batchDateInput.min = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' });
 
+        ['batchDate', 'batchStartTime', 'batchEndTime'].forEach(id => {
+            document.getElementById(id)?.addEventListener('change', syncBatchTimeLimits);
+        });
         document.getElementById("saveBatchBtn")?.addEventListener("click", createBatch);
 
         // Realtime for batch applications
@@ -170,6 +173,59 @@ import { supabase } from "../supabase/supabaseClient.js";
             return `${String(hour24).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
         }
         return str.slice(0, 5);
+    }
+
+    function getManilaNowParts() {
+        const phNow = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Manila' }));
+        return {
+            date: phNow.toLocaleDateString('en-CA'),
+            time: `${String(phNow.getHours()).padStart(2, '0')}:${String(phNow.getMinutes()).padStart(2, '0')}`
+        };
+    }
+
+    function addOneHour(timeStr) {
+        const [h, m] = timeStr.split(':').map(Number);
+        const total = h * 60 + m + 60;
+
+        if (total >= 24 * 60) return '23:59';
+
+        return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+    }
+
+    function syncBatchTimeLimits() {
+        const dateEl = document.getElementById('batchDate');
+        const startEl = document.getElementById('batchStartTime');
+        const endEl = document.getElementById('batchEndTime');
+        if (!dateEl || !startEl || !endEl) return;
+
+        const { date: today, time: nowTime } = getManilaNowParts();
+
+        if (dateEl.value === today) {
+            startEl.min = nowTime;
+            if (startEl.value && startEl.value <= nowTime) startEl.value = '';
+        } else {
+            startEl.removeAttribute('min');
+        }
+
+        if (!startEl.value) {
+            endEl.removeAttribute('min');
+            return;
+        }
+
+        endEl.min = startEl.value;
+
+        if (endEl.value && endEl.value <= startEl.value) {
+            const adjusted = addOneHour(startEl.value);
+
+            if (adjusted <= startEl.value) {
+                endEl.value = '';
+                showToast("That start time is too late to fit a batch. Pick an earlier time.", false);
+                return;
+            }
+
+            endEl.value = adjusted;
+            showToast("End time moved to 1 hour after the start time.");
+        }
     }
 
     function showToast(message, success = true) {
@@ -1393,27 +1449,57 @@ async function deleteSlot(slotId) {
         const startTime = document.getElementById("batchStartTime")?.value;
         const endTime = document.getElementById("batchEndTime")?.value;
         const maxSlots = parseInt(document.getElementById("batchMaxSlots")?.value) || 20;
+
         if (!date || !startTime || !endTime) { showToast("Please complete all required fields.", false); return; }
         if (startTime >= endTime) { showToast("End time must be after start time.", false); return; }
         if (maxSlots < 1 || maxSlots > 20) { showToast("Max players must be between 1 and 20.", false); return; }
+
+        const { date: phToday, time: phNowTime } = getManilaNowParts();
+
+        if (date < phToday) {
+            showToast("You can't create a batch on a past date.", false);
+            return;
+        }
+
+        if (date === phToday && startTime <= phNowTime) {
+            showToast("The start time has already passed.", false);
+            return;
+        }
+
         const btn = document.getElementById("saveBatchBtn");
         btn.disabled = true;
         btn.innerHTML = `<i class='bx bx-loader-alt bx-spin'></i> Creating...`;
+
         const { error } = await supabase.from("assessment_batches").insert({
-            coach_id: currentCoachId, schedule_date: date,
-            schedule_time: `${startTime} - ${endTime}`, max_slots: maxSlots, status: "open",
+            coach_id: currentCoachId,
+            schedule_date: date,
+            schedule_time: `${startTime} - ${endTime}`,
+            max_slots: maxSlots,
+            status: "open",
         });
+
         btn.disabled = false;
         btn.innerHTML = `<i class='bx bx-check'></i> Create Batch`;
+
         if (error) { showToast("Failed to create batch.", false); console.error(error); return; }
+
         document.getElementById("batchModal").style.display = "none";
-        ["batchDate","batchStartTime","batchEndTime"].forEach(id => { const el = document.getElementById(id); if (el) el.value = ""; });
+        ["batchDate", "batchStartTime", "batchEndTime"].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) {
+                el.value = "";
+                if (id !== "batchDate") el.removeAttribute("min");
+            }
+        });
         document.getElementById("batchMaxSlots").value = "20";
+
         showToast("Assessment batch created! Players can now apply.");
+
         document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
         document.querySelectorAll(".tab-panel").forEach(p => p.classList.remove("active"));
         document.querySelector(".tab-btn[data-tab='assessment-batches']")?.classList.add("active");
         document.getElementById("tab-assessment-batches")?.classList.add("active");
+
         await loadBatches();
     }
 

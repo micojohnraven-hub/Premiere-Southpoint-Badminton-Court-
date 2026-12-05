@@ -5,17 +5,101 @@ let specialEvents = {};
 let activeAction = null;
 let selectedDateKey = "";
 
+const CATEGORY_LABELS = {
+    management: "Cancelled by management",
+    coach_declined: "Declined by coach",
+    medical_approved: "Medical emergency, approved",
+    player_request: "Player request",
+    reschedule_request: "Reschedule request",
+    payment_timeout: "Payment not received in time",
+    payment_rejected: "Payment rejected",
+    other: "Other"
+};
+
+const ROLE_LABELS = {
+    business_admin: "Business admin",
+    employee: "Employee",
+    coach: "Coach",
+    player: "Player",
+    system: "System"
+};
+
 document.addEventListener('DOMContentLoaded', () => {
     initCalendar();
     loadDashboardStats();
     loadTodaysSchedule();
+    loadCancelledToday();
     loadSpecialEvents();
     setupAdminEventListeners();
+    listenToRealtimeChanges();
 });
+
+// ─── HELPERS ───
+function prettifyLabel(value) {
+    if (!value) return "";
+    const text = String(value).replace(/_/g, " ");
+    return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+function escapeHtml(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function getManilaToday() {
+    return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' });
+}
+
+function timeToMinutes(timeStr) {
+    if (!timeStr) return 0;
+
+    const [time, meridiem] = timeStr.trim().split(' ');
+    let [h, m] = time.split(':').map(Number);
+
+    if (meridiem) {
+        const period = meridiem.toUpperCase();
+        if (period === 'PM' && h !== 12) h += 12;
+        if (period === 'AM' && h === 12) h = 0;
+    }
+
+    return h * 60 + (m || 0);
+}
+
+// ─── REALTIME ───
+function listenToRealtimeChanges() {
+    supabase
+        .channel('dashboard-reservations-realtime')
+        .on(
+            'postgres_changes',
+            { event: '*', schema: 'public', table: 'reservations' },
+            () => {
+                loadTodaysSchedule();
+                loadCancelledToday();
+                loadDashboardStats();
+            }
+        )
+        .subscribe();
+
+    supabase
+        .channel('dashboard-courts-realtime')
+        .on(
+            'postgres_changes',
+            { event: '*', schema: 'public', table: 'courts' },
+            () => {
+                loadTodaysSchedule();
+                loadDashboardStats();
+            }
+        )
+        .subscribe();
+}
 
 // ─── DASHBOARD STATS ───
 async function loadDashboardStats() {
-    const todayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' });
+    const todayStr = getManilaToday();
 
     const { data: courts } = await supabase.from('courts').select('id, is_active');
     const activeCourtsList = (courts || []).filter(c => c.is_active);
@@ -51,7 +135,7 @@ async function loadTodaysSchedule() {
     const container = document.getElementById('todaysScheduleList');
     if (!container) return;
 
-    const todayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' });
+    const todayStr = getManilaToday();
 
     const { data: courts } = await supabase.from('courts').select('id, name');
     const courtNameById = {};
@@ -61,8 +145,7 @@ async function loadTodaysSchedule() {
         .from('reservations')
         .select('court_id, start_time, end_time, status, profiles(full_name)')
         .eq('reservation_date', todayStr)
-        .neq('status', 'cancelled')
-        .order('start_time', { ascending: true });
+        .neq('status', 'cancelled');
 
     if (error) {
         console.error('Schedule fetch error:', error);
@@ -70,7 +153,9 @@ async function loadTodaysSchedule() {
         return;
     }
 
-    const rows = reservations || [];
+    const rows = (reservations || [])
+        .slice()
+        .sort((a, b) => timeToMinutes(a.start_time) - timeToMinutes(b.start_time));
 
     if (rows.length === 0) {
         container.innerHTML = '<p class="schedule-empty">No bookings scheduled for today.</p>';
@@ -78,22 +163,120 @@ async function loadTodaysSchedule() {
     }
 
     container.innerHTML = rows.map(r => `
-        <div class="schedule-item status-${r.status}">
+        <div class="schedule-item status-${escapeHtml(r.status)}">
             <div class="schedule-time">
-                <span>${r.start_time}</span>
-                <small>${r.end_time}</small>
+                <span>${escapeHtml(r.start_time)}</span>
+                <small>${escapeHtml(r.end_time)}</small>
             </div>
             <div class="schedule-details">
-                <p><strong>${courtNameById[r.court_id] || 'Court'}</strong></p>
-                <span>${r.profiles?.full_name || 'Unknown player'}</span>
+                <p><strong>${escapeHtml(courtNameById[r.court_id] || 'Court')}</strong></p>
+                <span>${escapeHtml(r.profiles?.full_name || 'Unknown player')}</span>
             </div>
-            <span class="status-badge">${formatStatus(r.status)}</span>
+            <span class="status-badge">${escapeHtml(formatStatus(r.status))}</span>
         </div>
     `).join('');
 }
 
 function formatStatus(status) {
     return status.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+}
+
+// ─── CANCELLED TODAY ───
+function buildCancelledItem(r, todayStr) {
+    const player = r.profiles?.full_name || r.profiles?.username || 'Unknown player';
+    const court = r.courts?.name || `Court ${r.court_id}`;
+    const category = CATEGORY_LABELS[r.cancellation_category] || prettifyLabel(r.cancellation_category) || 'Cancelled';
+    const role = ROLE_LABELS[r.cancelled_by_role] || prettifyLabel(r.cancelled_by_role) || 'Unknown';
+
+    const when = r.cancelled_at
+        ? new Date(r.cancelled_at).toLocaleTimeString('en-US', {
+            timeZone: 'Asia/Manila',
+            hour: 'numeric',
+            minute: '2-digit',
+            hour12: true
+        })
+        : '';
+
+    const slotDate = r.reservation_date === todayStr
+        ? 'Today'
+        : new Date(`${r.reservation_date}T00:00:00`).toLocaleDateString('en-US', {
+            month: 'short',
+            day: 'numeric'
+        });
+
+    return `
+        <div style="padding:10px 12px;border-radius:8px;background:#fafafa;border:1px solid #f0f0f0;border-left:3px solid #ef4444;">
+            <div style="display:flex;justify-content:space-between;gap:8px;">
+                <strong style="font-size:13px;color:#111827;">${escapeHtml(player)}</strong>
+                <span style="font-size:11px;color:#6b7280;white-space:nowrap;">${escapeHtml(when)}</span>
+            </div>
+            <div style="font-size:12px;color:#6b7280;margin-top:2px;">
+                ${escapeHtml(court)} · ${escapeHtml(slotDate)} · ${escapeHtml(r.start_time)} – ${escapeHtml(r.end_time)}
+            </div>
+            <div style="margin-top:6px;">
+                <span style="font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;background:#fee2e2;color:#b91c1c;border:1px solid #fca5a5;">
+                    ${escapeHtml(category)}
+                </span>
+            </div>
+            <div style="font-size:12px;color:#4b5563;margin-top:6px;line-height:1.5;word-break:break-word;">
+                ${escapeHtml(r.cancellation_reason || '')}
+            </div>
+            <div style="font-size:11px;color:#9ca3af;margin-top:4px;">By ${escapeHtml(role)}</div>
+        </div>
+    `;
+}
+
+async function loadCancelledToday() {
+    const list = document.getElementById('cancelledList');
+    const countEl = document.getElementById('cancelledCount');
+    if (!list) return;
+
+    const todayStr = getManilaToday();
+    const dayStart = new Date(`${todayStr}T00:00:00+08:00`);
+    const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
+
+    const { data, error } = await supabase
+        .from('reservations')
+        .select(`
+            id,
+            court_id,
+            reservation_date,
+            start_time,
+            end_time,
+            cancellation_category,
+            cancellation_reason,
+            cancelled_by_role,
+            cancelled_at,
+            courts(name),
+            profiles(full_name, username)
+        `)
+        .eq('status', 'cancelled')
+        .not('cancellation_reason', 'is', null)
+        .gte('cancelled_at', dayStart.toISOString())
+        .lt('cancelled_at', dayEnd.toISOString())
+        .order('cancelled_at', { ascending: false });
+
+    if (error) {
+        console.error('Cancelled today fetch error:', error);
+        if (countEl) countEl.innerText = '0';
+        list.innerHTML = '<p class="schedule-empty">Cancellation records are not available yet.</p>';
+        return;
+    }
+
+    const rows = data || [];
+
+    if (countEl) countEl.innerText = rows.length;
+
+    if (rows.length === 0) {
+        list.innerHTML = '<p class="schedule-empty">No cancellations today.</p>';
+        return;
+    }
+
+    list.innerHTML = `
+        <div style="display:flex;flex-direction:column;gap:8px;">
+            ${rows.map(r => buildCancelledItem(r, todayStr)).join('')}
+        </div>
+    `;
 }
 
 // ─── CALENDAR ───

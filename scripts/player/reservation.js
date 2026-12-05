@@ -14,6 +14,15 @@ let expiryTimer = null;
 const autoOpenedIds = new Set();
 const queueTakenShown = new Set();
 
+const CANCEL_REASONS = [
+    "Change of plans",
+    "Schedule conflict",
+    "Found another court / time",
+    "Booked by mistake",
+    "Payment problem",
+    "Other"
+];
+
 // ─── INIT ───
 async function init() {
     const { data: { session } } =
@@ -78,14 +87,23 @@ function saveReservationsCache(data) {
 
 // ─── RESERVATIONS ───
 function isVisibleReservation(r) {
-    if (r.status === "held") return !!r.queue_promoted_at;
-    if (r.status === "cancelled" && r.hold_expires_at && !r.queue_promoted_at) return false;
+    if (r.status === "held") return !!r.queue_promoted_at || !!r.coaching_request_id;
+    if (
+        r.status === "cancelled" &&
+        r.hold_expires_at &&
+        !r.queue_promoted_at &&
+        !r.coaching_request_id
+    ) return false;
     return true;
 }
 
 function getPromotedDeadline(r) {
     if (r.status === "pending" && r.expires_at) return r.expires_at;
-    if (r.status === "held" && r.queue_promoted_at && r.hold_expires_at) return r.hold_expires_at;
+    if (
+        r.status === "held" &&
+        r.hold_expires_at &&
+        (r.queue_promoted_at || r.coaching_request_id)
+    ) return r.hold_expires_at;
     return null;
 }
 
@@ -139,16 +157,67 @@ async function loadReservations() {
         console.error(error);
         return;
     }
-
     const visible = data
         .map(normalizeExpiredPromoted)
         .filter(isVisibleReservation);
 
-    allReservations = visible;
-    saveReservationsCache(visible);
-    updateStats(visible);
-    renderReservations(visible);
-    scheduleExpiryRefresh(visible);
+    const { data: claims } = await supabase
+        .from("coaching_requests")
+        .select("id, coach_id, coach_name, coach_fee, amount, session_date, session_time, status, package_sessions, created_at")
+        .eq("player_id", currentUser.id)
+        .in("status", ["coach_claimed", "pending", "pending_verification", "accepted"])
+        .not("session_date", "is", null)
+        .is("package_sessions", null);
+
+    const coachIds = [...new Set((claims || []).map(c => c.coach_id).filter(Boolean))];
+    const feeMap = {};
+
+    if (coachIds.length) {
+        const { data: coachProfiles } = await supabase
+            .from("profiles")
+            .select("id, session_fee")
+            .in("id", coachIds);
+
+        (coachProfiles || []).forEach(p => { feeMap[p.id] = p.session_fee; });
+    }
+
+    const linkedIds = new Set(data.map(r => r.coaching_request_id).filter(Boolean));
+
+    const today = new Date().toLocaleDateString("en-CA");
+
+    const claimRows = (claims || [])
+        .filter(c => !linkedIds.has(c.id))
+        .map(c => {
+            const [start, end] = (c.session_time || "").split("-").map(s => s.trim());
+            const isPast = c.session_date < today;
+            const isPastUnpaid = isPast && ["coach_claimed", "pending"].includes(c.status);
+            const isPastDone = isPast && c.status === "accepted";
+
+            return {
+                id: c.id,
+                is_coach_claim: true,
+                created_at: c.created_at,
+                status: isPastUnpaid ? "expired" : isPastDone ? "completed" : c.status,
+                courts: { name: `Coach Session – ${c.coach_name || "Coach"}` },
+                reservation_date: c.session_date,
+                start_time: start || "",
+                end_time: end || "",
+                duration_hours: null,
+                payment_method: "Coach fee",
+                total_amount: Number(c.coach_fee) || Number(c.amount) || Number(feeMap[c.coach_id]) || 0
+            };
+        });
+
+    // newest reservation first
+    const merged = [...claimRows, ...visible].sort(
+        (a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0)
+    );
+
+    allReservations = merged;
+    saveReservationsCache(merged);
+    updateStats(merged);
+    renderReservations(merged);
+    scheduleExpiryRefresh(merged);
 }
 
 function updateStats(data) {
@@ -157,7 +226,7 @@ function updateStats(data) {
 
     document.getElementById("statPending").textContent =
         data.filter(r =>
-            ["pending", "pending_verification", "held"].includes(r.status)
+            ["pending", "pending_verification", "held", "coach_claimed"].includes(r.status)
         ).length;
 
     document.getElementById("statQueued").textContent =
@@ -174,7 +243,7 @@ function renderReservations(data) {
         ? data
         : data.filter(r =>
             r.status === activeFilter ||
-            (activeFilter === "pending" && r.status === "held")
+            (activeFilter === "pending" && ["held", "coach_claimed"].includes(r.status))
         );
 
     if (filtered.length === 0) {
@@ -182,8 +251,8 @@ function renderReservations(data) {
             <div class="empty-state">
                 <i class='bx bx-calendar-x'></i>
                 <p>No ${activeFilter === "all"
-                    ? ""
-                    : activeFilter + " "}reservations found.</p>
+                ? ""
+                : activeFilter + " "}reservations found.</p>
             </div>
         `;
         return;
@@ -196,15 +265,20 @@ function renderReservations(data) {
         held: "Slot Held",
         queued: "Queued",
         cancelled: "Cancelled",
-        no_show: "No Show"
+        no_show: "No Show",
+        coach_claimed: "Coach Claimed",
+        accepted: "Coach Accepted",
+        expired: "Expired",
+        completed: "Completed",
     };
 
     list.innerHTML = filtered.map(r => {
-        const canCancel = [
+        // confirmed can no longer be cancelled by the player
+        const canCancel = !r.is_coach_claim && [
             "pending",
             "pending_verification",
-            "queued",
-            "confirmed"
+            "held",
+            "queued"
         ].includes(r.status);
 
         const awaiting = isAwaitingSelection(r);
@@ -240,11 +314,13 @@ function renderReservations(data) {
 
                         <span>
                             <i class='bx bx-stopwatch'></i>
-                            ${r.duration_hours}hr${r.duration_hours > 1 ? "s" : ""}
+                            ${r.duration_hours
+                ? `${r.duration_hours}hr${r.duration_hours > 1 ? "s" : ""}`
+                : "—"}
                         </span>
 
                         <span>
-                            <i class='bx bx-credit-card'></i>
+                            <i class='bx bx-money'></i>
                             ${paymentLabel}
                         </span>
                     </div>
@@ -260,17 +336,21 @@ function renderReservations(data) {
                     </span>
 
                     ${awaiting
-                        ? `
+                ? `
                             <button
                                 class="btn-pay-now"
                                 data-id="${r.id}">
                                 Pay Now
                             </button>
                         `
-                        : ""}
+                : ""}
+
+                    ${r.is_coach_claim && r.status === "coach_claimed"
+                ? `<button class="btn-pay-now btn-pay-claim" data-id="${r.id}">Pay Coach Fee</button>`
+                : ""}
 
                     ${canCancel
-                        ? `
+                ? `
                             <button
                                 class="btn-cancel"
                                 data-id="${r.id}"
@@ -279,7 +359,7 @@ function renderReservations(data) {
                                 Cancel
                             </button>
                         `
-                        : ""}
+                : ""}
                 </div>
             </div>
         `;
@@ -295,9 +375,16 @@ function renderReservations(data) {
         });
     });
 
-    list.querySelectorAll(".btn-pay-now").forEach(btn => {
+
+    list.querySelectorAll(".btn-pay-now:not(.btn-pay-claim)").forEach(btn => {
         btn.addEventListener("click", () => {
             openPromotedPaymentModal(btn.dataset.id);
+        });
+    });
+
+    list.querySelectorAll(".btn-pay-claim").forEach(btn => {
+        btn.addEventListener("click", () => {
+            window.location.href = `Coach.html?complete=${btn.dataset.id}`;
         });
     });
 }
@@ -403,8 +490,73 @@ function showQueueSlotTakenModal(row) {
 }
 
 // ─── CANCEL MODAL ───
+function ensureCancelReasonBlock() {
+    let block = document.getElementById("cancelReasonBlock");
+    if (block) return block;
+
+    const btns = document.querySelector("#cancelModal .modal-btns");
+    if (!btns) return null;
+
+    block = document.createElement("div");
+    block.id = "cancelReasonBlock";
+    block.style.cssText = "text-align:left;margin-bottom:20px;";
+    block.innerHTML = `
+        <label for="cancelReason"
+            style="display:block;margin-bottom:6px;font-size:13px;font-weight:600;color:#374151;">
+            Reason for cancelling <span style="color:#ef4444;">*</span>
+        </label>
+        <select id="cancelReason"
+            style="width:100%;padding:9px 10px;border:1px solid #d1d5db;border-radius:8px;font-size:14px;font-family:inherit;background:#fff;">
+            <option value="">Select a reason</option>
+            ${CANCEL_REASONS.map(r => `<option value="${r}">${r}</option>`).join("")}
+        </select>
+        <textarea id="cancelReasonOther"
+            maxlength="200"
+            rows="3"
+            placeholder="Please write your reason..."
+            style="display:none;width:100%;margin-top:10px;padding:9px 10px;border:1px solid #d1d5db;border-radius:8px;font-size:14px;font-family:inherit;resize:vertical;box-sizing:border-box;"></textarea>
+    `;
+
+    btns.parentNode.insertBefore(block, btns);
+
+    document.getElementById("cancelReason").addEventListener("change", e => {
+        const other = document.getElementById("cancelReasonOther");
+        const isOther = e.target.value === "Other";
+        other.style.display = isOther ? "block" : "none";
+        if (isOther) other.focus();
+        else other.value = "";
+    });
+
+    return block;
+}
+
+function getCancelReason() {
+    const select = document.getElementById("cancelReason");
+    const other = document.getElementById("cancelReasonOther");
+
+    if (!select?.value) return { error: "Please select a reason for cancelling." };
+
+    if (select.value === "Other") {
+        const text = other.value.trim();
+        if (!text) return { error: "Please write your reason." };
+        return { reason: `Other: ${text}` };
+    }
+
+    return { reason: select.value };
+}
+
 function openCancelModal(id, courtName, date) {
     cancelTargetId = id;
+
+    ensureCancelReasonBlock();
+
+    const select = document.getElementById("cancelReason");
+    const other = document.getElementById("cancelReasonOther");
+    if (select) select.value = "";
+    if (other) {
+        other.value = "";
+        other.style.display = "none";
+    }
 
     document.getElementById("cancelModalText").textContent =
         `Cancel your reservation for ${courtName} on ${date}? The next person in queue will be automatically promoted.`;
@@ -425,11 +577,25 @@ function setupCancelModal() {
         .addEventListener("click", async () => {
             if (!cancelTargetId) return;
 
-            modal.style.display = "none";
-
             const res = allReservations.find(
                 r => r.id === cancelTargetId
             );
+
+            if (res?.status === "confirmed") {
+                modal.style.display = "none";
+                cancelTargetId = null;
+                showAlert("Confirmed reservations can no longer be cancelled. Please contact the admin.", "warning");
+                return;
+            }
+
+            const { reason, error: reasonError } = getCancelReason();
+
+            if (reasonError) {
+                showAlert(reasonError, "warning");
+                return;
+            }
+
+            modal.style.display = "none";
 
             const { error: cancelError } =
                 await supabase.rpc("cancel_player_reservation", {
@@ -458,7 +624,7 @@ function setupCancelModal() {
                             user_id: currentUser.id,
                             title: "Reservation Cancelled ❌",
                             message:
-                                `You cancelled your reservation for ${res.courts?.name} on ${res.reservation_date} (${res.start_time}–${res.end_time}).`
+                                `You cancelled your reservation for ${res.courts?.name} on ${res.reservation_date} (${res.start_time}–${res.end_time}). Reason: ${reason}`
                         });
 
                 if (notifError) {
@@ -470,7 +636,7 @@ function setupCancelModal() {
 
                 await saveLog(
                     "SYSTEM",
-                    `Reservation cancelled: ${res.courts?.name || "Court"} on ${res.reservation_date}`,
+                    `Reservation cancelled: ${res.courts?.name || "Court"} on ${res.reservation_date} — Reason: ${reason}`,
                     currentUser.email || "Unknown_User",
                     "success"
                 );
@@ -519,6 +685,7 @@ function setupPlayerNotifications() {
 }
 
 function isPromotedNotif(type, title = "") {
+    if (title.toLowerCase().includes("coach claimed")) return false;
     return type === "slot_promoted" || title.toLowerCase().includes("slot");
 }
 
@@ -561,7 +728,7 @@ async function loadPlayerNotifications(userId) {
                 </span>
 
                 ${notif.type === "queue_cancelled"
-                    ? `
+            ? `
                         <span
                             style="
                                 color:#16a34a;
@@ -571,8 +738,8 @@ async function loadPlayerNotifications(userId) {
                             Tap to choose another slot →
                         </span>
                     `
-                    : isPromotedNotif(notif.type, notif.title)
-                    ? `
+            : isPromotedNotif(notif.type, notif.title)
+                ? `
                         <span
                             style="
                                 color:#ef4444;
@@ -584,7 +751,7 @@ async function loadPlayerNotifications(userId) {
                             ⚠️ Note: Only for 10 minutes before the start game / expiration! Tap to pay →
                         </span>
                     `
-                    : ""}
+                : ""}
             </div>
         </li>
     `).join("");
@@ -604,12 +771,51 @@ async function loadPlayerNotifications(userId) {
                 return;
             }
 
-            if (isPromotedNotif(notifType, title)) {
-                if (reservationId) {
-                    window.location.href = `reservation.html?promoted_id=${reservationId}`;
-                } else {
-                    window.location.href = "reservation.html";
+            if (title.toLowerCase().includes("coach claimed")) {
+                const message = item.querySelector(".notif-text p:nth-of-type(2)")?.textContent || "";
+                const notifDate = message.match(/\d{4}-\d{2}-\d{2}/)?.[0];
+
+                const pending = allReservations.find(
+                    r => r.is_coach_claim &&
+                        r.status === "coach_claimed" &&
+                        (!notifDate || r.reservation_date === notifDate)
+                );
+
+                if (!pending) {
+                    showAlert("This is already paid, or there is nothing left to pay.", "info");
+                    return;
                 }
+
+                window.location.href = `Coach.html?complete=${pending.id}`;
+                return;
+            }
+
+            if (isPromotedNotif(notifType, title)) {
+                document.getElementById("notifPanel")?.classList.remove("open");
+
+                const target = reservationId
+                    ? allReservations.find(r => r.id === reservationId)
+                    : allReservations.find(r => isAwaitingSelection(r));
+
+                if (target) {
+                    await openPromotedPaymentModal(target);
+                    return;
+                }
+
+                if (reservationId) {
+                    await openPromotedPaymentModal(reservationId);
+
+                    const shown = document
+                        .getElementById("promotedPaymentModal")
+                        ?.classList.contains("show");
+
+                    if (!shown) {
+                        showAlert("No active payment window.", "warning");
+                    }
+                    return;
+                }
+
+                showAlert("No active payment window.", "warning");
             }
         });
     });

@@ -47,6 +47,12 @@ document.addEventListener("DOMContentLoaded", async () => {
 
     startAutoRefresh();
 
+    const completeParam = new URLSearchParams(window.location.search).get("complete");
+    if (completeParam) {
+        window.history.replaceState({}, "", window.location.pathname);
+        await openCompleteBooking(completeParam === "1" ? null : completeParam);
+    }
+
     const postDateInput = document.getElementById("postDate");
     if (postDateInput) {
         postDateInput.setAttribute("min", getLocalDateString());
@@ -146,6 +152,69 @@ function startAutoRefresh() {
     startPolling();
 }
 
+// ─── SCHEDULE TIME LIMITS ───
+
+function toMinutes(value) {
+    const [hours, minutes] = value.split(":").map(Number);
+    return hours * 60 + minutes;
+}
+
+function fromMinutes(total) {
+    const capped = Math.min(total, 23 * 60 + 59);
+    const hours = String(Math.floor(capped / 60)).padStart(2, "0");
+    const minutes = String(capped % 60).padStart(2, "0");
+    return `${hours}:${minutes}`;
+}
+
+function initScheduleTimeLimits() {
+    const startDate = document.getElementById("postDate");
+    const endDate = document.getElementById("postEndDate");
+    const startTime = document.getElementById("postStartTime");
+    const endTime = document.getElementById("postEndTime");
+
+    if (!startDate || !endDate || !startTime || !endTime) return;
+
+    const isSameDay = () => !endDate.value || endDate.value === startDate.value;
+
+    const syncEndDate = () => {
+        endDate.min = startDate.value || "";
+
+        if (endDate.value && startDate.value && endDate.value < startDate.value) {
+            endDate.value = startDate.value;
+        }
+    };
+
+    const syncEndTime = () => {
+        if (!startTime.value || !isSameDay()) {
+            endTime.removeAttribute("min");
+            return;
+        }
+
+        const earliest = fromMinutes(toMinutes(startTime.value) + 1);
+
+        endTime.min = earliest;
+
+        if (endTime.value && toMinutes(endTime.value) < toMinutes(earliest)) {
+            endTime.value = fromMinutes(toMinutes(startTime.value) + 60);
+        }
+    };
+
+    startDate.addEventListener("change", () => {
+        syncEndDate();
+        syncEndTime();
+    });
+
+    endDate.addEventListener("change", syncEndTime);
+    startTime.addEventListener("change", syncEndTime);
+    endTime.addEventListener("change", syncEndTime);
+
+    syncEndDate();
+    syncEndTime();
+}
+
+document.addEventListener("DOMContentLoaded", initScheduleTimeLimits);
+
+
 function setupQRModalListeners() {
     const fileInput      = document.getElementById('paymentScreenshot');
     const previewWrapper = document.getElementById('uploadPreviewWrapper');
@@ -185,6 +254,13 @@ function setupQRModalListeners() {
         btnCancelQR.onclick = () => {
             qrModal.style.display = 'none';
             resetQRModal();
+
+            if (completingRequestId) {
+                completingRequestId = null;
+                selectedCoach = null;
+                return;
+            }
+
             bookingModal.style.display = 'flex';
         };
     }
@@ -791,7 +867,7 @@ async function saveCoachingRequest(method, referenceNumber = null, screenshot_ur
         const updatePayload = {
             payment_method: method,
             reference_number: referenceNumber,
-            status: 'pending'
+            status: method === 'E-wallet' ? 'pending_verification' : 'pending'
         };
         if (screenshot_url) updatePayload.payment_screenshot = screenshot_url;
 
@@ -799,6 +875,7 @@ async function saveCoachingRequest(method, referenceNumber = null, screenshot_ur
             .from('coaching_requests')
             .update(updatePayload)
             .eq('id', completingRequestId)
+            .eq('status', 'coach_claimed')
             .select();
 
         if (error) {
@@ -808,8 +885,10 @@ async function saveCoachingRequest(method, referenceNumber = null, screenshot_ur
         }
 
         const data = updatedRows?.[0];
+        
         if (!data) {
-            showToast("Booking not found. Please try again.");
+            showToast("This booking is already paid or no longer available.");
+            completingRequestId = null;
             return null;
         }
 
@@ -968,7 +1047,7 @@ async function processFinalPayment(method, referenceNumber = null, file = null) 
     try {
         const isPackageOnly = !!selectedPackageSessions;
 
-        if (!selectedCoach || (!isPackageOnly && (!selectedDateValue || !selectedAvailabilityId))) {
+        if (!selectedCoach || (!isPackageOnly && !completingRequestId && (!selectedDateValue || !selectedAvailabilityId))) {
             showToast("Please select date and time first.");
             return;
         }
@@ -1018,6 +1097,7 @@ async function processFinalPayment(method, referenceNumber = null, file = null) 
             screenshot_url = publicData.publicUrl;
         }
 
+        const wasCompleting = !!completingRequestId;
         const saved = await saveCoachingRequest(method, referenceNumber, screenshot_url);
         if (!saved) { isSubmittingCoachRequest = false; return; }
 
@@ -1029,9 +1109,9 @@ async function processFinalPayment(method, referenceNumber = null, file = null) 
         const packageLabel = packageSessions === 1 ? "Single Session" : `${packageSessions}-Session Package`;
         const statusText = method === "Cash" ? "Pending Counter Payment" : "Awaiting Verification";
 
-        const hasCourtFee = saved.courtFee !== null && saved.courtFee !== undefined;
+        const hasCourtFee = !wasCompleting && saved.courtFee !== null && saved.courtFee !== undefined;
 
-        document.getElementById("successDetails").innerHTML = `
+              document.getElementById("successDetails").innerHTML = `
             <div class="receipt-details">
                 <div class="receipt-row"><span class="receipt-label">Reference No.</span><span class="receipt-value">${referenceNumber}</span></div>
                 <div class="receipt-row"><span class="receipt-label">Coach</span><span class="receipt-value">${selectedCoach.name}</span></div>
@@ -1041,7 +1121,7 @@ async function processFinalPayment(method, referenceNumber = null, file = null) 
                 <div class="receipt-row"><span class="receipt-label">Court Reservation Fee</span><span class="receipt-value receipt-amount">₱${Number(saved.courtFee).toFixed(2)}</span></div>
                 <div class="receipt-row" style="opacity:.7;"><span class="receipt-label">Coach Session Fee (pay at session)</span><span class="receipt-value">₱${Number(saved.coachFee).toFixed(2)}</span></div>
                 ` : `
-                <div class="receipt-row"><span class="receipt-label">Amount</span><span class="receipt-value receipt-amount">₱${Number(saved.amount).toFixed(2)}</span></div>
+                <div class="receipt-row"><span class="receipt-label">Amount</span><span class="receipt-value receipt-amount">₱${Number(wasCompleting ? (saved.coachFee || saved.amount) : saved.amount).toFixed(2)}</span></div>
                 `}
             </div>
             <div class="status-badge status-pending"><i class='bx bx-time'></i> ${statusText}</div>
@@ -1391,7 +1471,7 @@ async function loadMyPostedSchedules() {
         supabase
             .from("coaching_requests")
             .select(`
-                id, coach_name, request_type, session_date, session_time,
+                id, coach_id, coach_name, coach_fee, request_type, session_date, session_time,
                 amount, status, payment_method, post_id, package_sessions, created_at
             `)
             .eq("player_id", user.id)
@@ -1408,8 +1488,12 @@ async function loadMyPostedSchedules() {
     const posts = postsRes.data || [];
     const bookings = (bookingsRes.data || []).filter(b => !b.package_sessions);
 
-    // Kapag may booking na galing sa post, booking na lang ang ipapakita (para walang duplicate)
-    const postIdsWithBooking = new Set(bookings.map(b => b.post_id).filter(Boolean));
+    const postIdsWithBooking = new Set(
+        bookings
+            .filter(b => !["cancelled", "declined"].includes(b.status))
+            .map(b => b.post_id)
+            .filter(Boolean)
+    );
 
     const postItems = posts
         .filter(post => !postIdsWithBooking.has(post.id))
@@ -1426,21 +1510,26 @@ async function loadMyPostedSchedules() {
             upcoming: (post.preferred_end_date || post.preferred_date) >= today
         }));
 
-    const bookingItems = bookings.map(b => ({
-        source: "booking",
-        id: b.id,
-        date: b.session_date,
-        time: b.session_time,
-        coach: b.coach_name,
-        requestType: b.request_type,
-        status: b.status,
-        amount: b.amount,
-        paymentMethod: b.payment_method,
-        fromPost: !!b.post_id,
-        upcoming: isScheduleStillUpcoming(b.session_date, b.session_time)
-    }));
+    const bookingItems = bookings.map(b => {
+        const stillUpcoming = isScheduleStillUpcoming(b.session_date, b.session_time);
+        const isPastUnpaid = !stillUpcoming && ["coach_claimed", "pending"].includes(b.status);
 
-    // Upcoming muna (pinakamalapit una), tapos past (pinakabago una)
+        return {
+            source: "booking",
+            id: b.id,
+            date: b.session_date,
+            time: b.session_time,
+            coach: b.coach_name,
+            requestType: b.request_type,
+            status: isPastUnpaid ? "expired" : b.status,
+            amount: b.amount,
+            coachFee: b.coach_fee,
+            paymentMethod: b.payment_method,
+            fromPost: !!b.post_id,
+            upcoming: stillUpcoming
+        };
+    });
+
     const allItems = [...postItems, ...bookingItems].sort((a, b) => {
         if (a.upcoming !== b.upcoming) return a.upcoming ? -1 : 1;
         const diff = new Date(a.date) - new Date(b.date);
@@ -1495,10 +1584,24 @@ async function loadMyPostedSchedules() {
                 </div>
                 <div class="my-post-time">${item.time || "-"}</div>
                 <div style="font-size:12px; color:#374151; margin-top:6px;">Coach: <strong>${item.coach || "Coach"}</strong></div>
-                <div style="font-size:11px; color:#6b7280; margin-top:4px;">${item.requestType || "Individual Session"} • ${item.paymentMethod || "-"} • ₱${Number(item.amount || 0).toLocaleString()}</div>
+                <div style="font-size:11px; color:#6b7280; margin-top:4px;">${item.requestType || "Individual Session"} • ${item.paymentMethod || "-"} • ₱${Number(item.amount || item.coachFee || 0).toLocaleString()}</div>
+                ${item.status === "coach_claimed" ? `
+                    <div class="cancel-post-wrap">
+                        <button class="apply-batch-btn complete-booking-btn" data-id="${item.id}">
+                            Pay Coach Fee • ₱${Number(item.coachFee || 0).toLocaleString()}
+                        </button>
+                    </div>` : ""}
+                ${item.upcoming && ["coach_claimed", "pending_verification", "pending", "accepted"].includes(item.status) ? `
+                    <div class="cancel-post-wrap">
+                        <button class="cancel-post-btn cancel-booking-btn" data-id="${item.id}">Cancel booking</button>
+                    </div>` : ""}
             </div>
         `;
     }).join("");
+
+    container.querySelectorAll(".complete-booking-btn").forEach(btn => {
+        btn.addEventListener("click", () => openCompleteBooking(btn.dataset.id));
+    });
 
     container.querySelectorAll(".cancel-post-btn").forEach(btn => {
         btn.addEventListener("click", async () => {
@@ -1522,6 +1625,98 @@ async function loadMyPostedSchedules() {
             await loadMyPostedSchedules();
         });
     });
+
+    container.querySelectorAll(".cancel-booking-btn").forEach(btn => {
+        btn.addEventListener("click", async () => {
+            const isPaid = btn.dataset.status !== "coach_claimed";
+
+            const confirmed = await confirmDialog({
+                title: "Cancel this booking?",
+                message: isPaid
+                    ? "The court reservation follows the refund policy, and a cancellation requested by the player is not eligible for a refund. There is no refund policy for the coach fee, so please coordinate with your coach."
+                    : "Nothing has been paid yet, so no charges apply.",
+                confirmText: "Cancel booking",
+                cancelText: "Keep booking",
+                danger: true
+            });
+
+            if (!confirmed) return;
+
+            btn.disabled = true;
+            btn.textContent = "Cancelling...";
+
+            const { data: result, error } = await supabase.rpc("player_cancel_coaching_booking", {
+                p_request_id: btn.dataset.id
+            });
+
+            if (error || result !== "success") {
+                const messages = {
+                    not_allowed: "You can only cancel your own booking.",
+                    not_found: "This booking no longer exists.",
+                    not_cancellable: "This booking can no longer be cancelled.",
+                    session_started: "This session has already started.",
+                    too_late: "Paid bookings can only be cancelled at least 24 hours before the session.",
+                    not_supported: "Package sessions cannot be cancelled here."
+                };
+
+                showToast(messages[result] || "Could not cancel this booking.");
+                btn.disabled = false;
+                btn.textContent = "Cancel booking";
+                return;
+            }
+
+            showToast("Booking cancelled.");
+            await loadMyPostedSchedules();
+        });
+    });
+}
+
+function confirmDialog({ title, message, confirmText = "Confirm", cancelText = "Keep booking", danger = false }) {
+    return new Promise((resolve) => {
+        document.getElementById("_confirmDialog")?.remove();
+
+        const overlay = document.createElement("div");
+        overlay.id = "_confirmDialog";
+        overlay.style.cssText = `
+            display:flex;
+            position:fixed;
+            inset:0;
+            z-index:99999;
+            background:rgba(15,23,42,0.55);
+            align-items:center;
+            justify-content:center;
+        `;
+
+        overlay.innerHTML = `
+            <div style="background:#fff;border-radius:16px;padding:24px;width:90%;max-width:420px;box-shadow:0 20px 60px rgba(0,0,0,0.15);">
+                <h3 style="margin:0 0 10px;font-size:17px;font-weight:800;color:#111827;">${title}</h3>
+                <p style="margin:0;font-size:14px;line-height:1.55;color:#4b5563;">${message}</p>
+                <div style="display:flex;gap:10px;margin-top:20px;">
+                    <button id="_confirmNo"
+                        style="flex:1;background:#f1f5f9;color:#374151;border:none;padding:11px;border-radius:10px;font-size:14px;font-weight:600;font-family:inherit;cursor:pointer;">
+                        ${cancelText}
+                    </button>
+                    <button id="_confirmYes"
+                        style="flex:1;background:${danger ? "#ef4444" : "#16a34a"};color:#fff;border:none;padding:11px;border-radius:10px;font-size:14px;font-weight:700;font-family:inherit;cursor:pointer;">
+                        ${confirmText}
+                    </button>
+                </div>
+            </div>
+        `;
+
+        document.body.appendChild(overlay);
+
+        const close = (value) => {
+            overlay.remove();
+            resolve(value);
+        };
+
+        overlay.querySelector("#_confirmYes").addEventListener("click", () => close(true));
+        overlay.querySelector("#_confirmNo").addEventListener("click", () => close(false));
+        overlay.addEventListener("click", (e) => {
+            if (e.target === overlay) close(false);
+        });
+    });
 }
 
 function getBookingStatusInfo(status) {
@@ -1532,7 +1727,8 @@ function getBookingStatusInfo(status) {
         accepted: { label: "Accepted", color: "#16a34a" },
         declined: { label: "Declined / Cancelled", color: "#dc2626" },
         cancelled: { label: "Cancelled", color: "#dc2626" },
-        completed: { label: "Completed", color: "#475569" }
+        completed: { label: "Completed", color: "#475569" },
+        expired: { label: "Expired", color: "#6b7280" },
     };
     return map[status] || { label: status || "Unknown", color: "#6b7280" };
 }
@@ -1727,6 +1923,59 @@ async function loadMyPackageSessions() {
         `;
     }).join('');
 }
+
+// ─── COMPLETE COACH-CLAIMED BOOKING ───
+async function openCompleteBooking(requestId = null) {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return;
+
+    let query = supabase
+        .from("coaching_requests")
+        .select("id, coach_id, coach_name, coach_fee, amount, status, session_date")
+        .eq("player_id", user.id)
+        .eq("status", "coach_claimed");
+
+    if (requestId) query = query.eq("id", requestId);
+
+    const { data, error } = await query
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+    if (error || !data) {
+        showToast("There is no booking to complete.");
+        return;
+    }
+
+    if (data.session_date < getLocalDateString()) {
+        showToast("This session has already passed and can no longer be paid.");
+        return;
+    }
+
+    selectedCoach = {
+        id: data.coach_id,
+        name: data.coach_name,
+        fee: Number(data.coach_fee) || Number(data.amount) || 0
+    };
+    selectedPackageSessions = null;
+    completingRequestId = data.id;
+
+    const ready = await loadPaymentQR(true);
+    if (!ready) {
+        showToast("This coach has not set up an E-wallet QR yet. Please contact the coach.");
+        completingRequestId = null;
+        selectedCoach = null;
+        return;
+    }
+
+    resetQRModal();
+    renderPaymentQR(true);
+    document.getElementById("qrAmount").textContent = `₱${selectedCoach.fee.toFixed(2)}`;
+    qrModal.style.display = "flex";
+}
+
+window.openCompleteBooking = openCompleteBooking;
+
 
 // ─── HELPERS ─────────────────────────────────────────────────────────────────
 function isScheduleStillUpcoming(dateStr, timeRange) {

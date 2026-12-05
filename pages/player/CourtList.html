@@ -111,12 +111,40 @@
     <div id="qrModal" class="modal">
         <div class="modal-content text-center">
             <h2>Scan to Pay</h2>
-            <p>Please scan the GCash/Maya QR code below</p>
+            <p>Please scan the E-wallet QR code below</p>
+
+            <!-- Payment Option (Down Payment / Full Payment) -->
+            <div class="input-group" style="text-align:left;">
+                <label>Payment Option</label>
+                <div class="payment-options">
+                    <label class="pay-card">
+                        <input type="radio" name="paymentType" value="dp">
+                        <div class="pay-box">
+                            <i class='bx bx-pie-chart-alt-2'></i>
+                            <span>Down Payment (50%)</span>
+                        </div>
+                    </label>
+                    <label class="pay-card">
+                        <input type="radio" name="paymentType" value="full" checked>
+                        <div class="pay-box">
+                            <i class='bx bxs-wallet'></i>
+                            <span>Full Payment</span>
+                        </div>
+                    </label>
+                </div>
+            </div>
+
             <div class="qr-placeholder">
                 <img id="paymentQRImage" src="" alt="Payment QR Code" style="max-width:100%;height:auto;">
             </div>
             <p id="qrAccountInfo"></p>
-            <p class="amount-text">Total: <span id="qrAmount">₱0</span></p>
+
+            <div class="receipt-box">
+                <p>Total: <strong id="qrTotal">₱0.00</strong></p>
+                <p id="qrBalanceRow" style="display:none;">Balance at the counter: <strong id="qrBalance">₱0.00</strong>
+                </p>
+            </div>
+            <p class="amount-text"><span id="qrAmountLabel">Amount to pay now:</span> <span id="qrAmount">₱0</span></p>
 
             <!-- Reference Number -->
             <div class="qr-field-group">
@@ -175,12 +203,25 @@
 
     <!-- SUCCESS MODAL -->
     <div id="successModal" class="modal">
-        <div class="modal-content text-center">
-            <div class="success-check">
+        <div class="modal-content text-center" style="max-width:520px;max-height:92vh;overflow-y:auto;">
+            <div class="success-check" id="successIcon">
                 <i class='bx bxs-check-circle'></i>
             </div>
-            <h2>Reservation Confirmed!</h2>
+            <h2 id="successTitle">Reservation Confirmed!</h2>
             <div id="successDetails" class="receipt-box"></div>
+
+            <div id="receiptWrapper" style="display:none;">
+                <div id="receiptView" style="text-align:left;"></div>
+                <div style="display:flex;gap:8px;margin:14px 0 6px;">
+                    <button class="primary-btn" id="btnSaveImage" style="flex:1;margin:0;">
+                        <i class='bx bx-image'></i> Save as Image
+                    </button>
+                    <button class="secondary-btn" id="btnSavePdf" style="flex:1;margin:0;">
+                        <i class='bx bxs-file-pdf'></i> Save as PDF
+                    </button>
+                </div>
+            </div>
+
             <button class="primary-btn" id="btnDone">Back to Home</button>
         </div>
     </div>
@@ -194,14 +235,14 @@
 
             <div class="input-group">
                 <label>Issue Type</label>
-                <select id="playerIssueType">
+                <select id="playerIssueType" onchange="togglePlayerIssueDescription()">
                     <option value="accident"> Player Accident</option>
                     <option value="other">Other</option>
                 </select>
             </div>
 
-            <div class="input-group">
-                <label>Description</label>
+            <div class="input-group" id="playerIssueDescriptionField" style="display:none;">
+                <label>Description (required)</label>
                 <textarea id="playerIssueDescription" rows="4" placeholder="Describe the issue..."></textarea>
             </div>
 

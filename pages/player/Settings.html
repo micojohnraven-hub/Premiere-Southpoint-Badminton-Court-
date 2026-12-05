@@ -12,7 +12,7 @@
 </head>
 
 <body>
-    <!-- SIDEBAR -->
+    <!-- ─── SIDEBAR ─── -->
     <nav class="sidebar close">
 
         <script>
@@ -20,7 +20,6 @@
                 document.currentScript.parentElement.classList.remove("close");
             }
         </script>
-
 
         <header>
             <div class="image-text">
@@ -63,68 +62,17 @@
         </div>
     </nav>
 
-    <!-- MAIN CONTENT -->
+    <!-- ─── MAIN CONTENT ─── -->
     <section class="home">
         <div class="header-content">
             <div class="dash-header">
-                <h1>Player Profile</h1>
-                <p>Manage your personal stats and training progress</p>
+                <h1>Player Settings</h1>
+                <p>Manage your password and homeowner verification</p>
             </div>
         </div>
 
         <div class="settings-grid">
-            <!-- Profile Section -->
-            <div class="settings-card">
-                <div class="card-title">
-                    <i class='bx bx-user'></i>
-                    <h3>Public Profile</h3>
-                </div>
-                <form id="profileForm">
-                    <div class="profile-pic-uploader">
-                        <img src="/components/logobg.jpeg" id="avatarPreview" alt="Profile Picture">
-                        <div class="upload-controls">
-                            <label for="fileUpload" class="btn-outline">Change Photo</label>
-                            <input type="file" id="fileUpload" hidden accept="image/*">
-                            <span>JPG or PNG. Max 2MB.</span>
-                        </div>
-                    </div>
-
-                    <div class="input-box">
-                        <label>Full Name</label>
-                        <input type="text" id="fullName" placeholder="Your Name">
-                    </div>
-
-                    <div class="input-row">
-                        <div class="input-box">
-                            <label>Username</label>
-                            <input type="text" id="username" placeholder="Username">
-                        </div>
-                        <div class="input-box">
-                            <label>Gender</label>
-                            <select id="gender">
-                                <option value="">Select gender</option>
-                                <option value="male">Male</option>
-                                <option value="female">Female</option>
-                            </select>
-                        </div>
-                    </div>
-
-                    <div class="input-row">
-                        <div class="input-box">
-                            <label>Email Address</label>
-                            <input type="email" id="email" placeholder="email@example.com" readonly>
-                        </div>
-                        <div class="input-box">
-                            <label>Phone Number</label>
-                            <input type="tel" id="phone" placeholder="09XXXXXXXXX">
-                        </div>
-                    </div>
-
-                    <button type="submit" class="btn-save">Update Profile</button>
-                </form>
-            </div>
-
-            <!-- Security Section -->
+            <!-- ─── SECURITY ─── -->
             <div class="settings-card">
                 <div class="card-title">
                     <i class='bx bx-lock-alt'></i>
@@ -160,8 +108,8 @@
                 </form>
             </div>
 
-            <!-- Resident Verification Section -->
-            <div class="settings-card full-width">
+            <!-- ─── RESIDENT VERIFICATION ─── -->
+            <div class="settings-card">
                 <div class="card-title">
                     <i class='bx bx-home-heart'></i>
                     <h3>Resident Verification
@@ -178,7 +126,6 @@
                 </div>
 
                 <form id="residentForm">
-                    <!-- Toggle -->
                     <div class="resident-toggle-row">
                         <div class="pref-info">
                             <strong>I am a Southpoint Homeowner</strong>
@@ -190,10 +137,8 @@
                         </label>
                     </div>
 
-                    <!-- Proof Upload (shown when toggle is ON) -->
                     <div class="resident-proof-upload" id="proofUploadSection">
 
-                        <!-- Preview (hidden until file chosen) -->
                         <div class="proof-preview-wrap" id="proofPreviewWrap">
                             <img id="proofPreviewImg" src="" alt="Proof Preview">
                             <span class="proof-filename" id="proofFilename"></span>
@@ -202,7 +147,6 @@
                             </button>
                         </div>
 
-                        <!-- Dropzone -->
                         <div class="proof-dropzone" id="proofDropzone">
                             <input type="file" id="proofFile" accept="image/*,.pdf">
                             <i class='bx bx-cloud-upload'></i>
@@ -227,7 +171,6 @@
         import { checkAccess } from "../../scripts/shared/authGuard.js";
         checkAccess(["player"]);
     </script>
-
 
     <script src="../../scripts/player/PlayerSidebar.js"></script>
     <script type="module" src="../../scripts/player/Settings.js"></script>

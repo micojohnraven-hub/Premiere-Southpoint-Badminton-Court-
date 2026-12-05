@@ -124,15 +124,15 @@
 
             <div class="issue-field">
                 <label for="issueTypeSelect">Issue type</label>
-                <select id="issueTypeSelect">
+                <select id="issueTypeSelect" onchange="toggleIssueDescription()">
                     <option value="maintenance"> Maintenance (net, flooring, equipment)</option>
                     <option value="incident"> Accident / Incident</option>
                     <option value="other"> Other</option>
                 </select>
             </div>
 
-            <div class="issue-field">
-                <label for="issueDescription">Description</label>
+            <div class="issue-field" id="issueDescriptionField" style="display:none;">
+                <label for="issueDescription">Description (required)</label>
                 <textarea id="issueDescription" placeholder="Briefly describe the issue..."></textarea>
             </div>
 

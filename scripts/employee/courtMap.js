@@ -691,7 +691,6 @@ async function renderActivityLog() {
 
 // ─── ISSUE REPORTS ───
 async function renderIssueReports() {
-
     const feed = document.getElementById("issueReportsFeed");
     if (!feed) return;
 
@@ -711,28 +710,27 @@ async function renderIssueReports() {
     }
 
     feed.innerHTML = data.map(issue => {
-
         const meta = getIssueMeta(issue.issue_type);
+        const isOther = ["other", "others"].includes(String(issue.issue_type || "").toLowerCase());
+
+        const descriptionLine = isOther
+            ? `<p>${escapeHtml(issue.description || "No description provided.")}</p>`
+            : "";
 
         return `
             <div class="issue-card">
-
-                <h4>${issue.courts?.name || "Unknown Court"}</h4>
-
+                <h4>${escapeHtml(issue.courts?.name || "Unknown Court")}</h4>
                 <p>
                     <strong>
                         <i class='bx ${meta.icon}'></i>
                         ${meta.label}
                     </strong>
                 </p>
-
-                <p>${issue.description}</p>
-
+                ${descriptionLine}
                 <button class="review-btn"
                     onclick="reviewIssue(${issue.id})">
                     Review
                 </button>
-
             </div>
         `;
     }).join("");
@@ -776,29 +774,22 @@ function showConfirm({ title, message, confirmText = "Confirm", danger = false, 
         justify-content:center;
     `;
 
-    overlay.innerHTML = `
-        <div style="background:#fff;border-radius:16px;padding:25px;width:90%;max-width:380px;">
-
-            <h3>${title}</h3>
-
-            <p>${message}</p>
-
-            <div style="display:flex;gap:10px;">
-
-                <button id="_confirmYes"
-                    style="flex:1;background:${danger ? "#ef4444" : "#16a34a"};color:white;border:none;padding:10px;border-radius:8px;">
-                    ${confirmText}
-                </button>
-
-                <button id="_confirmNo"
-                    style="flex:1;border:none;padding:10px;border-radius:8px;">
-                    Cancel
-                </button>
-
-            </div>
-
+overlay.innerHTML = `
+    <div style="background:#fff;border-radius:16px;padding:24px;width:90%;max-width:450px;box-shadow:0 20px 60px rgba(0,0,0,0.15);">
+        <h3 style="margin:0 0 10px;font-size:17px;font-weight:800;color:#111827;">${title}</h3>
+        <p style="margin:0;padding:5px 0;font-size:14px;line-height:1.55;color:#4b5563;">${message}</p>
+        <div style="display:flex;gap:10px;margin-top:18px;">
+            <button id="_confirmYes"
+                style="flex:1;background:${danger ? "#ef4444" : "#16a34a"};color:#fff;border:none;padding:11px;border-radius:10px;font-size:14px;font-weight:700;font-family:inherit;cursor:pointer;">
+                ${confirmText}
+            </button>
+            <button id="_confirmNo"
+                style="flex:1;background:#f1f5f9;color:#374151;border:none;padding:11px;border-radius:10px;font-size:14px;font-weight:600;font-family:inherit;cursor:pointer;">
+                Cancel
+            </button>
         </div>
-    `;
+    </div>
+`;
 
     document.body.appendChild(overlay);
 
@@ -845,13 +836,25 @@ function showAlert(message, type = "info") {
 
 // ─── GAME ACTIONS ───
 async function startGame(id) {
+    const { data: reservation, error: fetchError } = await supabase
+        .from("reservations")
+        .select("id, court_id, start_time, end_time, courts(name), profiles(full_name, username)")
+        .eq("id", id)
+        .single();
+
+    if (fetchError || !reservation) {
+        showAlert("Could not load this reservation.", "error");
+        return;
+    }
+
+    const courtName = reservation.courts?.name || `Court ${reservation.court_id}`;
+    const playerName = reservation.profiles?.full_name || reservation.profiles?.username || "Unknown";
 
     showConfirm({
-        title: "Start Game",
-        message: "Start this game now?",
+        title: "Start Session?",
+        message: `<strong>${escapeHtml(courtName)}</strong> will be marked as occupied for <strong>${escapeHtml(playerName)}</strong>.`,
         confirmText: "Start",
         onConfirm: async () => {
-
             const { error } = await supabase.rpc("start_game", {
                 p_id: id
             });
@@ -861,7 +864,7 @@ async function startGame(id) {
                 return;
             }
 
-            showAlert("Game started!", "success");
+            showAlert("Session started.", "success");
             await renderCourtMap();
         }
     });
@@ -1198,7 +1201,6 @@ async function restoreCourt(courtId, courtName) {
 
 // ─── REVIEW ISSUE ───
 async function reviewIssue(issueId) {
-
     const { data, error } = await supabase
         .from("court_issues")
         .select(`*,courts(name)`)
@@ -1213,18 +1215,28 @@ async function reviewIssue(issueId) {
     selectedReviewIssue = data;
 
     const meta = getIssueMeta(data.issue_type);
+    const isOther = ["other", "others"].includes(String(data.issue_type || "").toLowerCase());
 
     const reportedAt = new Date(data.created_at).toLocaleString("en-PH", {
         dateStyle: "medium",
         timeStyle: "short"
     });
 
+    const descriptionBlock = isOther
+        ? `
+            <p>
+                <strong>Description</strong><br>
+                ${escapeHtml(data.description || "No description provided.")}
+            </p>
+        `
+        : "";
+
     document.getElementById("reviewIssueDetails").innerHTML = `
         <div class="review-info">
 
             <p>
                 <strong>Court</strong><br>
-                ${data.courts?.name || "Court"}
+                ${escapeHtml(data.courts?.name || "Court")}
             </p>
 
             <p>
@@ -1233,10 +1245,7 @@ async function reviewIssue(issueId) {
                 ${meta.label}
             </p>
 
-            <p>
-                <strong>Description</strong><br>
-                ${data.description}
-            </p>
+            ${descriptionBlock}
 
             <p>
                 <strong>Reported At</strong><br>
@@ -1306,6 +1315,17 @@ async function rejectIssue() {
     await renderIssueReports();
 }
 
+function toggleIssueDescription() {
+    const type = document.getElementById("issueTypeSelect").value;
+    const field = document.getElementById("issueDescriptionField");
+    const textarea = document.getElementById("issueDescription");
+
+    const show = type === "other";
+    field.style.display = show ? "" : "none";
+
+    if (!show) textarea.value = "";
+}
+
 // ─── COURT SEARCH ───
 function applyCourtSearch() {
     const input = document.getElementById("courtSearch");
@@ -1338,6 +1358,15 @@ function applyCourtSearch() {
     }
 }
 
+function escapeHtml(value) {
+    return String(value ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+}
+
 // ─── EXPORTS ───
 window.startGame = startGame;
 window.markDone = markDone;
@@ -1351,6 +1380,7 @@ window.reviewIssue = reviewIssue;
 window.closeReviewIssueModal = closeReviewIssueModal;
 window.approveIssue = approveIssue;
 window.rejectIssue = rejectIssue;
+window.toggleIssueDescription = toggleIssueDescription;
 
 // ─── BOOT ───
 if (document.readyState === "loading") {

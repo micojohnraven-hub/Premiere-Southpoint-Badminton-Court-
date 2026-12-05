@@ -288,6 +288,8 @@ body {
 .badge.cancelled             { background: #fef2f2; color: #991b1b; }
 .badge.no_show               { background: #ffedd5; color: #c2410c; }
 .badge.held                  { background: #ecfeff; color: #0e7490; }
+.badge.expired { background:#f3f4f6; color:#6b7280; }
+.badge.completed { background:#e2e8f0; color:#475569; }
 
 /* ── BUTTONS ── */
 .btn-cancel {

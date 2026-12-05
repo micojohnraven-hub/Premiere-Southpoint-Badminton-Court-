@@ -146,9 +146,9 @@ document.addEventListener("DOMContentLoaded", () => {
             return;
         }
 
-        const passwordRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&.#_\-])[A-Za-z\d@$!\%*?&.#_\-]{8,72}$/;
+        const passwordRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,72}$/;
         if (!passwordRegex.test(password)) {
-            showToast("Password must be 8-72 characters with uppercase, lowercase, number & special character.", "error", 5000);
+            showToast("Password must be at least 8 characters with uppercase, lowercase, number & special character.", "error", 5000);
             return;
         }
 

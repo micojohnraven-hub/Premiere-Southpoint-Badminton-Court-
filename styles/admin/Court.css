@@ -32,7 +32,7 @@
 }
 
 .header-text .name { font-weight: 700; font-size: 18px; color: #fdfdfd; }
-.header-text .role { font-size: 14px; color: var(--text-color); margin-top: -2px; }
+.header-text .role { font-size: 14px; color: #8fb9a0; margin-top: -2px; }
 
 
 body {
@@ -99,13 +99,6 @@ body {
     display: grid;
     grid-template-columns: 1fr 300px;
     gap: 25px;
-}
-
-.toolbar {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 20px;
 }
 
 .view-pill {
@@ -490,6 +483,35 @@ body {
 .modal-form input{padding:9px 12px;border:1.5px solid #e5e7eb;border-radius:8px;outline:none}
 .m-btn-confirm.danger{background:#ef4444}
 
+.court-area {
+    display: grid;
+    grid-template-columns: 2fr 1fr;
+    gap: 24px;
+    align-items: start;
+}
+
+.court-main {
+    min-width: 0;
+}
+
+#reservationsSection {
+    position: sticky;
+    top: 20px;
+    max-height: calc(100vh - 40px);
+    overflow-y: auto;
+}
+
+@media screen and (max-width: 1100px) {
+    .court-area {
+        grid-template-columns: 1fr;
+    }
+
+    #reservationsSection {
+        position: static;
+        max-height: none;
+    }
+}
+
 @media screen and (max-width: 480px) {
     .header-actions {
         grid-template-columns: 1fr;
@@ -501,11 +523,6 @@ body {
 
     .dash-header p {
         font-size: 12px;
-    }
-
-    .toolbar {
-        display: inline;
-        padding-bottom: 10px;
     }
 
     .view-pill {

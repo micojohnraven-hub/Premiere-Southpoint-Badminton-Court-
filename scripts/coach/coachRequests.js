@@ -175,17 +175,31 @@ async function loadPendingRequests() {
                 ? "Only accept after you have confirmed that this payment arrived in your own e-wallet account. Do you want to accept this request?"
                 : `Confirm to ${label.toLowerCase()} this coaching request?`;
 
-            const declineMessage = needsPaymentCheck
-                ? "Do you want to decline it?"
-                : "Are you sure you want to decline this request?";
+            const declineMessage = "This request has already been paid for. Declining cancels the player's court reservation and notifies them. This cannot be undone. Do you want to continue?";
 
             showConfirm({
                 title: isDecline ? "Decline Request" : `${label} Request`,
                 message: isDecline ? declineMessage : acceptMessage,
-                confirmText: isDecline ? "Decline" : label,
+                confirmText: isDecline ? "Continue" : label,
                 danger: isDecline,
                 onConfirm: () => {
                     const row = btn.closest(".request-row");
+
+                    if (isDecline) {
+                        askDeclineReason().then(reason => {
+                            if (!reason) return;
+
+                            if (row) {
+                                row.style.transition = "opacity 0.2s ease";
+                                row.style.opacity = "0.4";
+                                row.style.pointerEvents = "none";
+                                setTimeout(() => row.remove(), 200);
+                            }
+
+                            updateRequestStatus(id, "declined", reason);
+                        });
+                        return;
+                    }
 
                     if (row) {
                         row.style.transition = "opacity 0.2s ease";
@@ -194,7 +208,7 @@ async function loadPendingRequests() {
                         setTimeout(() => row.remove(), 200);
                     }
 
-                    updateRequestStatus(id, isDecline ? "declined" : "accepted");
+                    updateRequestStatus(id, "accepted");
                 },
             });
         });
@@ -211,7 +225,7 @@ async function loadPendingRequests() {
 
 // ─── UPDATE REQUEST STATUS ───
 
-async function updateRequestStatus(requestId, newStatus) {
+async function updateRequestStatus(requestId, newStatus, reason = null) {
     if (window.isProcessingRequest) return;
     window.isProcessingRequest = true;
 
@@ -264,28 +278,24 @@ async function updateRequestStatus(requestId, newStatus) {
         }
 
     } else if (newStatus === "declined") {
-        const { data: reqRow, error: reqErr } = await supabase
-            .from("coaching_requests")
-            .select("id, player_id, coach_name, session_date, session_time")
-            .eq("id", requestId)
-            .single();
+        const { data, error } = await supabase.rpc("coach_decline_coaching_request", {
+            p_request_id: requestId,
+            p_reason: reason
+        });
 
-        if (reqErr || !reqRow) { showAlert("Failed to read request."); window.isProcessingRequest = false; return; }
+        const declineErrors = {
+            not_allowed: "You can only decline your own requests.",
+            not_found: "Request not found.",
+            not_open: "This request is no longer pending.",
+            reason_required: "Please enter a reason for declining."
+        };
 
-        const { error } = await supabase
-            .from("coaching_requests")
-            .update({ status: "declined", updated_at: new Date().toISOString() })
-            .eq("id", requestId)
-            .eq("status", "pending");
-
-        if (error) { showAlert("Failed to decline request."); window.isProcessingRequest = false; return; }
-
-        supabase.from("notifications").insert([{
-            user_id: reqRow.player_id,
-            title:   "Coach Request Declined",
-            message: `Your coaching session with ${reqRow.coach_name} on ${reqRow.session_date ?? '-'} at ${reqRow.session_time ?? '-'} was declined.`,
-            is_read: false,
-        }]);
+        if (error || data !== "success") {
+            showAlert(declineErrors[data] || "Failed to decline request.");
+            window.isProcessingRequest = false;
+            await loadPendingRequests();
+            return;
+        }
     }
 
     window.isProcessingRequest = false;
@@ -728,6 +738,47 @@ function openSetScheduleModal(sessionId, sessionNumber, playerId, playerName) {
                 is_read: false
             }]);
         }
+    });
+}
+
+function askDeclineReason() {
+    return new Promise((resolve) => {
+        document.getElementById("_declineReasonDialog")?.remove();
+
+        const overlay = document.createElement("div");
+        overlay.id = "_declineReasonDialog";
+        overlay.className = "modal-overlay";
+        overlay.style.cssText = "display:flex;position:fixed;inset:0;z-index:9999;";
+        overlay.innerHTML = `
+            <div class="modal-card" style="max-width:420px;width:90%;">
+                <h3>Reason for declining</h3>
+                <p style="margin:12px 0 10px;">The player will see this reason. Please explain why you cannot take this session.</p>
+                <textarea id="_declineReasonInput" rows="3" placeholder="Type your reason..."
+                    style="width:100%;padding:10px;border:1px solid #d1d5db;border-radius:8px;font-family:inherit;font-size:14px;resize:vertical;box-sizing:border-box;"></textarea>
+                <div class="modal-footer" style="margin-top:16px;">
+                    <button id="_declineReasonYes" class="btn btn-danger" disabled>Decline request</button>
+                    <button id="_declineReasonNo" class="btn btn-secondary">Go back</button>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(overlay);
+
+        const input = overlay.querySelector("#_declineReasonInput");
+        const yes = overlay.querySelector("#_declineReasonYes");
+
+        const close = (value) => {
+            overlay.remove();
+            resolve(value);
+        };
+
+        input.addEventListener("input", () => {
+            yes.disabled = input.value.trim().length < 3;
+        });
+
+        yes.addEventListener("click", () => close(input.value.trim()));
+        overlay.querySelector("#_declineReasonNo").addEventListener("click", () => close(null));
+        overlay.addEventListener("click", (e) => { if (e.target === overlay) close(null); });
+        input.focus();
     });
 }
 
