@@ -9,9 +9,9 @@
     border-radius: 50px;
     font-weight: 600;
     font-size: 14px;
+    font-variant-numeric: tabular-nums;
     width: fit-content;
     box-shadow: 0 4px 15px rgba(105, 92, 254, 0.2);
-    animation: fadeIn 0.4s ease;
 }
 
 .tournament-timer i {
@@ -207,6 +207,10 @@
 }
 
 .match-label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
   font-size: 10px;
   font-weight: 700;
   text-transform: uppercase;
@@ -215,6 +219,57 @@
   padding: 5px 11px 4px;
   background: #f8f9fc;
   border-bottom: 1px solid #f0f1f6;
+}
+
+.match-edit-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.btn-edit-score,
+.btn-save-score,
+.btn-cancel-score {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 2px 7px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: var(--tran-02);
+}
+
+.btn-edit-score:hover {
+  border-color: var(--primary-color);
+  color: var(--primary-color);
+  background: var(--primary-pale);
+}
+
+.btn-save-score {
+  background: var(--primary-color);
+  border-color: var(--primary-color);
+  color: #ffffff;
+}
+
+.btn-save-score:hover {
+  background: var(--primary-color-light);
+}
+
+.btn-cancel-score:hover {
+  border-color: var(--danger);
+  color: var(--danger);
+  background: var(--danger-pale);
+}
+
+.match-card.match-editing {
+  border-color: #2563eb;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
 }
 
 .player-row {

@@ -19,6 +19,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     setupPolling();
     setupScreenshotPreview();
     setupModalBackdrop();
+    setupContactNumberInput();
     await checkMissedPlacementPopup();
 });
 
@@ -687,7 +688,7 @@ function makeContainerReadOnly(container) {
         input.style.background    = "#f9fafb";
     });
     container.querySelectorAll(
-        ".btn-verify, .btn-reject, .btn-view-proof, .action-btns"
+        ".btn-verify, .btn-reject, .btn-view-proof, .action-btns, .match-edit-actions"
     ).forEach(el => el.remove());
 }
 
@@ -865,6 +866,37 @@ function setupModalBackdrop() {
     });
 }
 
+function setupContactNumberInput() {
+    const contactInput = document.getElementById("regContactInput");
+    if (!contactInput) return;
+
+    // Ensure type="tel" so maxlength works (browsers ignore maxlength on type="number")
+    if (contactInput.type === "number") {
+        contactInput.type = "tel";
+    }
+    contactInput.setAttribute("inputmode", "numeric");
+    contactInput.setAttribute("maxlength", "11");
+    contactInput.setAttribute("pattern", "\\d{11}");
+
+    // Block letters, spaces, and symbols as the user types
+    contactInput.addEventListener("keydown", (e) => {
+        const allowedKeys = [
+            "Backspace", "Delete", "Tab", "Escape", "Enter",
+            "ArrowLeft", "ArrowRight", "Home", "End"
+        ];
+        if (allowedKeys.includes(e.key) || e.ctrlKey || e.metaKey) return;
+
+        if (!/^\d$/.test(e.key)) {
+            e.preventDefault();
+        }
+    });
+
+    // Strip non-digits (handles paste & mobile keyboards) and limit to 11 digits
+    contactInput.addEventListener("input", () => {
+        contactInput.value = contactInput.value.replace(/\D/g, "").slice(0, 11);
+    });
+}
+
 window.submitJoin = async function () {
     const category = document.getElementById("regCategorySelect")?.value;
     const partnerName = document.getElementById("regPartnerInput")?.value.trim();
@@ -883,6 +915,10 @@ window.submitJoin = async function () {
         return;
     }
     if (!contactNumber) { setJoinStatus("Please enter your contact number.", "error"); return; }
+    if (!/^\d{11}$/.test(contactNumber)) {
+        setJoinStatus("Contact number must be exactly 11 digits (numbers only).", "error");
+        return;
+    }
 
     // If E-Wallet, enforce reference number and screenshot
     if (paymentMethod === "E-wallet") {
@@ -1046,6 +1082,7 @@ window.viewArchivedBracket = async function(tournamentId) {
         inp.disabled = true;
         if (inp.getAttribute('value')) inp.value = inp.getAttribute('value');
     });
+    displayEl.querySelectorAll(".match-edit-actions").forEach(el => el.remove());
 
     modal.style.display = "flex";
 };

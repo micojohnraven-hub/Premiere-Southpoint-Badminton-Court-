@@ -92,6 +92,10 @@
                     <button class="btn-create" onclick="openModal()">
                         <i class="bx bx-plus-circle"></i> Create New Tournament
                     </button>
+                    <button id="btnFinish" class="btn-finish action-btn" onclick="openFinishConfirm()"
+                        style="display:none;">
+                        <i class="bx bx-check-shield"></i> Finish & Archive
+                    </button>
                     <button id="btnCloseReg" class="btn-remove action-btn" onclick="closeRegistration()"
                         style="display:none; background: #6b7280;">
                         <i class="bx bx-lock-alt"></i> Close Registration
@@ -125,8 +129,7 @@
                 <div class="conflict-alert" id="conflictAlert" style="display:none;">
                     <div class="alert-content">
                         <i class="bx bxs-error-circle"></i>
-                        <span id="alertMessage"><strong>DEUCE:</strong> A 2-point lead is required to win the set. (Max
-                            30)</span>
+                        <span id="alertMessage"><strong>DEUCE:</strong> A 2-point lead is required to win the set.</span>
                     </div>
                 </div>
 

@@ -621,6 +621,30 @@ body {
     max-width: 320px;
 }
 
+.policy-alert-box {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    background: #fef2f2;
+    border: 1px solid #fecaca;
+    border-left: 4px solid #ef4444;
+    color: #991b1b;
+    padding: 10px 14px;
+    border-radius: var(--radius-md);
+    font-size: 12.5px;
+    line-height: 1.45;
+    text-align: left;
+    margin: 0 auto 18px auto;
+    width: 100%;
+}
+
+.policy-alert-box i {
+    font-size: 18px;
+    color: #ef4444;
+    flex-shrink: 0;
+    margin-top: 1px;
+}
+
 .qr-placeholder img {
     width: 160px;
     margin: 16px auto;
@@ -849,6 +873,7 @@ footer.footer {
     .secondary-btn,
     .modern-date,
     .ai-badge,
+    .policy-alert-box,
     .receipt-box,
     .qr-field-group,
     .upload-dropzone {

@@ -1512,6 +1512,7 @@ async function handleSlotClick(el, blockIndex, status, isPast) {
 
     if (!selectedRange) {
         selectedRange = { from: blockIndex, to: blockIndex };
+        showAlert("⚠️ Reminder: Strict NO REFUND & NO EXTENSION policy applies to all bookings.", "warning");
     } else if (blockIndex === selectedRange.from - 1) {
         selectedRange.from = blockIndex;
     } else if (blockIndex === selectedRange.to + 1) {

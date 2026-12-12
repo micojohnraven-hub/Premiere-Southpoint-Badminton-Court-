@@ -35,8 +35,10 @@ let startTime;
 
 const finalizingMatches = new Set();
 
+let autoArchiveTimer = null;
 let saveDebounceTimer = null;
 let lastLocalSaveAt = 0;
+
 const SAVE_DEBOUNCE_MS = 400;
 const SELF_ECHO_WINDOW_MS = 2000;
 
@@ -780,20 +782,30 @@ function startTimer(existingStartTime = null) {
         supabase.from("tournaments").update({ start_time: startTime }).eq("id", activeTournament.id);
     }
 
-    if (tournamentInterval) clearInterval(tournamentInterval);
-    tournamentInterval = setInterval(() => {
-        const diff = Date.now() - startTime;
+    const updateTimerDisplay = () => {
+        const slot = document.getElementById("timerSlot");
+        if (!slot) return;
+
+        let displayEl = document.getElementById("currentTimeDisplay");
+        if (!displayEl) {
+            slot.innerHTML = `
+                <div class="tournament-timer">
+                    <i class='bx bx-stopwatch'></i>
+                    <span id="currentTimeDisplay">00:00:00</span>
+                </div>`;
+            displayEl = document.getElementById("currentTimeDisplay");
+        }
+
+        const diff = Math.max(0, Date.now() - startTime);
         const h = Math.floor(diff / 3600000).toString().padStart(2, "0");
         const m = Math.floor((diff % 3600000) / 60000).toString().padStart(2, "0");
         const s = Math.floor((diff % 60000) / 1000).toString().padStart(2, "0");
-        const slot = document.getElementById("timerSlot");
-        if (slot)
-            slot.innerHTML = `
-            <div class="tournament-timer">
-                <i class='bx bx-stopwatch'></i>
-                <span id="currentTimeDisplay">${h}:${m}:${s}</span>
-            </div>`;
-    }, 1000);
+        displayEl.textContent = `${h}:${m}:${s}`;
+    };
+
+    if (tournamentInterval) clearInterval(tournamentInterval);
+    updateTimerDisplay();
+    tournamentInterval = setInterval(updateTimerDisplay, 1000);
 }
 
 function stopTimer() {
@@ -803,18 +815,40 @@ function stopTimer() {
     if (slot) slot.innerHTML = "";
 }
 
-// ── SCORING (Best of 3) ───────────────────────────────────────────
+// ── SCORING (Best of 3, No Max Cap - Win by 2) ────────────────────
 function getSetResult(s1, s2) {
     if (s1 === 0 && s2 === 0) return { finished: false };
-    if (s1 >= 30 || s2 >= 30) return { finished: true, winnerIdx: s1 > s2 ? 0 : 1 };
-    if ((s1 >= 21 || s2 >= 21) && Math.abs(s1 - s2) >= 2)
+    if ((s1 >= 21 || s2 >= 21) && Math.abs(s1 - s2) >= 2) {
         return { finished: true, winnerIdx: s1 > s2 ? 0 : 1 };
-    if (s1 >= 20 && s2 >= 20 && Math.abs(s1 - s2) < 2) return { finished: false, isDeuce: true };
+    }
+    if (s1 >= 20 && s2 >= 20 && Math.abs(s1 - s2) < 2) {
+        return { finished: false, isDeuce: true };
+    }
     return { finished: false };
 }
 
-function handleScoreInput(input) {
-    const card = input.closest(".match-card");
+function bindScoreInputEvents(inp) {
+    inp.removeAttribute("max");
+    inp.oninput = () => handleScoreInput(inp, false);
+    inp.onchange = () => {
+        const card = inp.closest(".match-card");
+        if (card && card.dataset.editing === "true") return;
+        handleScoreInput(inp, true);
+    };
+    inp.onkeydown = (e) => {
+        if (e.key === "Enter") {
+            e.preventDefault();
+            const card = inp.closest(".match-card");
+            if (card && card.dataset.editing === "true") {
+                saveEditedScore(card);
+            } else {
+                handleScoreInput(inp, true);
+            }
+        }
+    };
+}
+
+function evaluateCardSets(card) {
     const inputs = card.querySelectorAll(".score-input");
     const rows = card.querySelectorAll(".player-row");
     const alert = document.getElementById("conflictAlert");
@@ -822,17 +856,42 @@ function handleScoreInput(input) {
     let p1Wins = 0, p2Wins = 0, anyDeuce = false;
 
     for (let s = 0; s < 3; s++) {
-        let v1 = Math.max(0, Math.min(30, parseInt(inputs[s].value) || 0));
-        let v2 = Math.max(0, Math.min(30, parseInt(inputs[s + 3].value) || 0));
-        if (inputs[s].value !== "") inputs[s].value = v1;
-        if (inputs[s + 3].value !== "") inputs[s + 3].value = v2;
+        const raw1 = inputs[s].value.trim();
+        const raw2 = inputs[s + 3].value.trim();
+
+        let v1 = 0;
+        let v2 = 0;
+
+        if (raw1 !== "") {
+            v1 = Math.max(0, parseInt(raw1, 10) || 0);
+            inputs[s].value = v1;
+        }
+        if (raw2 !== "") {
+            v2 = Math.max(0, parseInt(raw2, 10) || 0);
+            inputs[s + 3].value = v2;
+        }
+
+        if (raw1 === "" || raw2 === "") {
+            for (let next = s + 1; next < 3; next++) {
+                inputs[next].disabled = inputs[next + 3].disabled = true;
+                inputs[next].value = inputs[next + 3].value = "";
+            }
+            break;
+        }
 
         const res = getSetResult(v1, v2);
         if (res.isDeuce) anyDeuce = true;
+
         if (res.finished) {
             res.winnerIdx === 0 ? p1Wins++ : p2Wins++;
             if (s < 2 && p1Wins < 2 && p2Wins < 2) {
                 inputs[s + 1].disabled = inputs[s + 4].disabled = false;
+            } else if (p1Wins === 2 || p2Wins === 2) {
+                for (let next = s + 1; next < 3; next++) {
+                    inputs[next].disabled = inputs[next + 3].disabled = true;
+                    inputs[next].value = inputs[next + 3].value = "";
+                }
+                break;
             }
         } else {
             for (let next = s + 1; next < 3; next++) {
@@ -850,15 +909,411 @@ function handleScoreInput(input) {
         const winnerIdx = p1Wins === 2 ? 0 : 1;
         rows.forEach((r) => r.classList.remove("winner"));
         rows[winnerIdx].classList.add("winner");
-        finalizeMatch(card, winnerIdx);
     } else {
-        if (!card.classList.contains("match-finished")) {
-            rows.forEach((r) => r.classList.remove("winner"));
+        rows.forEach((r) => r.classList.remove("winner"));
+    }
+
+    return { p1Wins, p2Wins, anyDeuce };
+}
+
+function handleScoreInput(input, immediateFinalize = false) {
+    const card = input.closest(".match-card");
+    if (!card || card.classList.contains("match-finished")) return;
+
+    const isEditing = card.dataset.editing === "true";
+
+    if (card._finalizeTimer) {
+        clearTimeout(card._finalizeTimer);
+        card._finalizeTimer = null;
+    }
+
+    const { p1Wins, p2Wins } = evaluateCardSets(card);
+
+    // While in Edit Mode, let the admin finish editing all sets and click Save
+    if (isEditing) return;
+
+    if (p1Wins === 2 || p2Wins === 2) {
+        const winnerIdx = p1Wins === 2 ? 0 : 1;
+        if (immediateFinalize) {
+            finalizeMatch(card, winnerIdx);
+        } else {
+            card._finalizeTimer = setTimeout(() => {
+                card._finalizeTimer = null;
+                if (!card.classList.contains("match-finished") && card.dataset.editing !== "true") {
+                    finalizeMatch(card, winnerIdx);
+                }
+            }, 1000);
         }
     }
 
     if (saveDebounceTimer) clearTimeout(saveDebounceTimer);
     saveDebounceTimer = setTimeout(() => saveTournament(), SAVE_DEBOUNCE_MS);
+}
+
+function setMatchLabelAction(card, mode) {
+    const label = card?.querySelector(".match-label");
+    if (!label) return;
+
+    let textSpan = label.querySelector(".match-label-text");
+    if (!textSpan) {
+        const cloned = label.cloneNode(true);
+        cloned.querySelectorAll(".match-edit-actions").forEach((el) => el.remove());
+        textSpan = document.createElement("span");
+        textSpan.className = "match-label-text";
+        textSpan.innerHTML = cloned.innerHTML.trim();
+        label.innerHTML = "";
+        label.appendChild(textSpan);
+    }
+
+    label.querySelector(".match-edit-actions")?.remove();
+
+    if (mode === "finished" && !card.classList.contains("match-bye")) {
+        const actions = document.createElement("div");
+        actions.className = "match-edit-actions";
+        actions.innerHTML = `<button type="button" class="btn-edit-score" title="Edit match score"><i class='bx bx-edit-alt'></i> Edit</button>`;
+        actions.querySelector(".btn-edit-score").onclick = () => enterEditScoreMode(card);
+        label.appendChild(actions);
+    } else if (mode === "editing") {
+        const actions = document.createElement("div");
+        actions.className = "match-edit-actions";
+        actions.innerHTML = `
+            <button type="button" class="btn-save-score" title="Save edited score"><i class='bx bx-check'></i> Save</button>
+            <button type="button" class="btn-cancel-score" title="Cancel editing"><i class='bx bx-x'></i> Cancel</button>
+        `;
+        actions.querySelector(".btn-save-score").onclick = () => saveEditedScore(card);
+        actions.querySelector(".btn-cancel-score").onclick = () => cancelEditScoreMode(card);
+        label.appendChild(actions);
+    }
+}
+
+function hasMatchBeenPlayed(matchCard) {
+    if (!matchCard) return false;
+    if (matchCard.classList.contains("match-finished")) return true;
+    return Array.from(matchCard.querySelectorAll(".score-input")).some((i) => i.value.trim() !== "");
+}
+
+function getDownstreamTargets(card, type) {
+    const section = card.closest(".bracket-section");
+    if (!section) return { winnerTarget: null, loserTarget: null, resetMatch: null };
+
+    const catWrapper = card.closest(".category-bracket-wrapper") || document;
+    const isWB = section.classList.contains("winners-bracket-section");
+    const isLB = section.classList.contains("losers-bracket-section");
+    const isGrandFinal = card.classList.contains("grand-final-match") || card.id === "grandFinalMatch";
+    const isResetMatch = card.classList.contains("reset-match") || card.id === "resetMatch";
+
+    const rounds = Array.from(section.querySelectorAll(".round"));
+    const currentRound = card.closest(".round");
+    const roundIdx = rounds.indexOf(currentRound);
+    const matchesInRound = Array.from(currentRound.querySelectorAll(".match-card"));
+    const matchIdxInRound = matchesInRound.indexOf(card);
+
+    let winnerTarget = null;
+    let loserTarget = null;
+    const resetMatch = isGrandFinal ? catWrapper.querySelector(".reset-match") : null;
+
+    if (type === "double") {
+        if (isResetMatch) {
+            winnerTarget = { type: "champion", catWrapper };
+        } else if (isGrandFinal) {
+            winnerTarget = { type: "champion", catWrapper };
+        } else {
+            // Winner advancement
+            if (roundIdx !== -1 && roundIdx < rounds.length - 1) {
+                const nextRound = rounds[roundIdx + 1];
+                const targetMatches = Array.from(nextRound.querySelectorAll(".match-card"));
+                if (isLB) {
+                    const targetMatch = roundIdx % 2 === 0
+                        ? targetMatches[matchIdxInRound]
+                        : targetMatches[Math.floor(matchIdxInRound / 2)];
+                    const rowIdx = roundIdx % 2 === 0 ? 0 : matchIdxInRound % 2;
+                    winnerTarget = { type: "slot", matchCard: targetMatch, rowIdx, defaultLabel: "TBD (L)" };
+                } else {
+                    const targetMatch = targetMatches[Math.floor(matchIdxInRound / 2)];
+                    winnerTarget = { type: "slot", matchCard: targetMatch, rowIdx: matchIdxInRound % 2, defaultLabel: "TBD" };
+                }
+            } else if (roundIdx === rounds.length - 1) {
+                const gf = catWrapper.querySelector(".grand-final-match");
+                if (gf) {
+                    winnerTarget = {
+                        type: "slot",
+                        matchCard: gf,
+                        rowIdx: isWB ? 0 : 1,
+                        defaultLabel: isWB ? "TBD (Winners)" : "TBD (Loser)",
+                    };
+                }
+            }
+
+            // Loser drop (Winners -> Losers)
+            if (isWB) {
+                const lbSection = catWrapper.querySelector(".losers-bracket-section");
+                const lbRounds = lbSection ? Array.from(lbSection.querySelectorAll(".round")) : [];
+                const gf = catWrapper.querySelector(".grand-final-match");
+
+                if (lbRounds.length === 0 && gf) {
+                    loserTarget = { type: "slot", matchCard: gf, rowIdx: 1, defaultLabel: "TBD (Loser)" };
+                } else if (roundIdx === rounds.length - 1) {
+                    const targetMatch = lbRounds[lbRounds.length - 1]?.querySelectorAll(".match-card")[0];
+                    if (targetMatch) {
+                        loserTarget = { type: "slot", matchCard: targetMatch, rowIdx: 1, defaultLabel: "TBD (L)" };
+                    }
+                } else {
+                    const targetMatch = lbRounds[roundIdx * 2]?.querySelectorAll(".match-card")[Math.floor(matchIdxInRound / 2)];
+                    if (targetMatch) {
+                        loserTarget = { type: "slot", matchCard: targetMatch, rowIdx: matchIdxInRound % 2, defaultLabel: "TBD (L)" };
+                    }
+                }
+            }
+        }
+    } else if (type === "single") {
+        if (roundIdx === rounds.length - 1) {
+            winnerTarget = { type: "champion", catWrapper };
+        } else if (roundIdx !== -1) {
+            const nextRound = rounds[roundIdx + 1];
+            const targetMatches = Array.from(nextRound.querySelectorAll(".match-card"));
+            const targetMatch = targetMatches[Math.floor(matchIdxInRound / 2)];
+            winnerTarget = { type: "slot", matchCard: targetMatch, rowIdx: matchIdxInRound % 2, defaultLabel: "TBD" };
+        }
+    }
+
+    return { winnerTarget, loserTarget, resetMatch };
+}
+
+function resetSlotToTBD(row, defaultLabel = "TBD") {
+    if (!row) return;
+    const nameEl = row.querySelector(".player-name");
+    const iconEl = row.querySelector(".player-icon");
+    const detailsEl = row.querySelector(".player-details");
+
+    if (nameEl) {
+        nameEl.textContent = defaultLabel;
+        nameEl.style.color = "";
+        nameEl.classList.add("tbd");
+    }
+    if (iconEl) {
+        iconEl.textContent = defaultLabel[0] || "T";
+        iconEl.classList.add("tbd");
+        iconEl.style.background = "#e5e7eb";
+        iconEl.style.color = "";
+    }
+    const oldMeta = detailsEl?.querySelector(".player-meta-row");
+    if (oldMeta) oldMeta.remove();
+
+    const card = row.closest(".match-card");
+    if (card) {
+        card.querySelectorAll(".score-input").forEach((inp) => {
+            inp.value = "";
+            inp.disabled = true;
+        });
+        card.querySelectorAll(".player-row").forEach((r) => r.classList.remove("winner"));
+    }
+}
+
+function clearChampion(card) {
+    if (autoArchiveTimer) {
+        clearTimeout(autoArchiveTimer);
+        autoArchiveTimer = null;
+    }
+    const catWrapper = card?.closest(".category-bracket-wrapper") || card?.closest(".bracket-section") || document;
+    const champCard = catWrapper.querySelector(".champion-card");
+    const nameEl = catWrapper.querySelector(".champion-name");
+    if (nameEl) nameEl.textContent = "TBD";
+    if (champCard) champCard.classList.remove("active");
+}
+
+function enterEditScoreMode(card) {
+    if (!card || card.classList.contains("match-bye")) return;
+    if (activeTournament?.status === "finished") {
+        showToast("Finished tournaments cannot be edited.", "error");
+        return;
+    }
+    if (card.dataset.editing === "true") return;
+
+    if (autoArchiveTimer) {
+        clearTimeout(autoArchiveTimer);
+        autoArchiveTimer = null;
+    }
+
+    const inputs = Array.from(card.querySelectorAll(".score-input"));
+    const rows = Array.from(card.querySelectorAll(".player-row"));
+    const prevWinnerIdx = rows[0]?.classList.contains("winner")
+        ? 0
+        : rows[1]?.classList.contains("winner")
+        ? 1
+        : -1;
+
+    card._editSnapshot = {
+        values: inputs.map((i) => i.value),
+        winnerIdx: prevWinnerIdx,
+        winnerName: prevWinnerIdx !== -1 ? rows[prevWinnerIdx].querySelector(".player-name").textContent.trim() : "",
+        loserName: prevWinnerIdx !== -1 ? rows[prevWinnerIdx === 0 ? 1 : 0].querySelector(".player-name").textContent.trim() : "",
+    };
+
+    card.dataset.editing = "true";
+    card.classList.remove("match-finished");
+    card.classList.add("match-editing");
+
+    // Enable Set 1, then unlock played sets via evaluateCardSets
+    if (inputs[0]) inputs[0].disabled = false;
+    if (inputs[3]) inputs[3].disabled = false;
+    inputs.forEach((inp) => bindScoreInputEvents(inp));
+    evaluateCardSets(card);
+
+    setMatchLabelAction(card, "editing");
+    inputs[0]?.focus();
+}
+
+function cancelEditScoreMode(card) {
+    if (!card || !card._editSnapshot) return;
+
+    const snap = card._editSnapshot;
+    const inputs = Array.from(card.querySelectorAll(".score-input"));
+    const rows = Array.from(card.querySelectorAll(".player-row"));
+
+    inputs.forEach((inp, i) => {
+        inp.value = snap.values[i] ?? "";
+        inp.disabled = true;
+    });
+
+    rows.forEach((r) => r.classList.remove("winner"));
+    if (snap.winnerIdx !== -1 && rows[snap.winnerIdx]) {
+        rows[snap.winnerIdx].classList.add("winner");
+    }
+
+    delete card.dataset.editing;
+    delete card._editSnapshot;
+    card.classList.remove("match-editing", "error");
+    card.classList.add("match-finished");
+
+    const alert = document.getElementById("conflictAlert");
+    if (alert) {
+        alert.style.display = document.querySelector(".match-card.error") ? "flex" : "none";
+    }
+
+    setMatchLabelAction(card, "finished");
+}
+
+async function saveEditedScore(card) {
+    if (!card || card.dataset.editing !== "true") return;
+
+    const snap = card._editSnapshot || { winnerName: "" };
+    const inputs = Array.from(card.querySelectorAll(".score-input"));
+    const rows = Array.from(card.querySelectorAll(".player-row"));
+    const type = activeTournament?.format || "single";
+    const { p1Wins, p2Wins } = evaluateCardSets(card);
+
+    const targets = getDownstreamTargets(card, type);
+    const hasDownstreamScores =
+        (targets.winnerTarget?.type === "slot" && hasMatchBeenPlayed(targets.winnerTarget.matchCard)) ||
+        (targets.loserTarget?.type === "slot" && hasMatchBeenPlayed(targets.loserTarget.matchCard)) ||
+        hasMatchBeenPlayed(targets.resetMatch);
+
+    // Case 1: Match has a winner (2 sets won)
+    if (p1Wins === 2 || p2Wins === 2) {
+        const newWinnerIdx = p1Wins === 2 ? 0 : 1;
+        const newWinnerName = rows[newWinnerIdx].querySelector(".player-name").textContent.trim();
+        const newLoserName = rows[newWinnerIdx === 0 ? 1 : 0].querySelector(".player-name").textContent.trim();
+        const winnerChanged = newWinnerName !== snap.winnerName;
+
+        if (winnerChanged && hasDownstreamScores) {
+            showToast("Cannot change winner: the next match already has scores. Clear that match first.", "error");
+            return;
+        }
+
+        delete card.dataset.editing;
+        delete card._editSnapshot;
+        card.classList.remove("match-editing", "error");
+        card.classList.add("match-finished");
+        inputs.forEach((i) => (i.disabled = true));
+        rows.forEach((r) => r.classList.remove("winner"));
+        rows[newWinnerIdx].classList.add("winner");
+
+        setMatchLabelAction(card, "finished");
+
+        if (winnerChanged) {
+            // If Grand Final changed back to WB Winner, remove any unplayed Reset match
+            if (type === "double" && card.classList.contains("grand-final-match") && newWinnerIdx === 0 && targets.resetMatch) {
+                targets.resetMatch.closest(".match-wrapper")?.remove();
+            }
+
+            if (card.dataset.recordedWinner !== newWinnerName) {
+                if (newWinnerName.includes(" / ")) {
+                    const [w1, w2] = newWinnerName.split(" / ").map((s) => s.trim());
+                    const [l1, l2] = newLoserName.split(" / ").map((s) => s.trim());
+                    if (w1 && l1) await recordMatchResult(w1, l1, activeTournament.id);
+                    if (w2 && l2) await recordMatchResult(w2, l2, activeTournament.id);
+                } else {
+                    await recordMatchResult(newWinnerName, newLoserName, activeTournament.id);
+                }
+                card.dataset.recordedWinner = newWinnerName;
+            }
+
+            advancePlayers(card, newWinnerName, newLoserName, type);
+            showToast("✅ Match score and bracket updated!", "success");
+        } else {
+            await saveTournament();
+            showToast("✅ Match score updated!", "success");
+        }
+        return;
+    }
+
+    // Case 2: Match is no longer finished (admin cleared scores so < 2 set wins)
+    if (hasDownstreamScores) {
+        showToast("Cannot reopen match: the next match already has scores. Clear that match first.", "error");
+        return;
+    }
+
+    if (targets.resetMatch) {
+        targets.resetMatch.closest(".match-wrapper")?.remove();
+    }
+    if (targets.winnerTarget?.type === "champion") {
+        clearChampion(card);
+    } else if (targets.winnerTarget?.type === "slot" && targets.winnerTarget.matchCard) {
+        const row = targets.winnerTarget.matchCard.querySelectorAll(".player-row")[targets.winnerTarget.rowIdx];
+        resetSlotToTBD(row, targets.winnerTarget.defaultLabel);
+    }
+    if (targets.loserTarget?.type === "slot" && targets.loserTarget.matchCard) {
+        const row = targets.loserTarget.matchCard.querySelectorAll(".player-row")[targets.loserTarget.rowIdx];
+        resetSlotToTBD(row, targets.loserTarget.defaultLabel);
+    }
+
+    delete card.dataset.editing;
+    delete card._editSnapshot;
+    card.classList.remove("match-editing", "match-finished");
+    rows.forEach((r) => r.classList.remove("winner"));
+
+    setMatchLabelAction(card, "none");
+    inputs.forEach((inp) => bindScoreInputEvents(inp));
+    evaluateCardSets(card);
+
+    await saveTournament();
+    showToast("Match reopened for scoring.", "default");
+}
+
+function attachMatchControls(container) {
+    if (!container) return;
+
+    container.querySelectorAll(".match-card").forEach((card) => {
+        if (card.classList.contains("match-bye")) return;
+
+        // Recover gracefully if HTML was somehow saved mid-edit
+        if (card.classList.contains("match-editing")) {
+            delete card.dataset.editing;
+            card.classList.remove("match-editing");
+            const { p1Wins, p2Wins } = evaluateCardSets(card);
+            if (p1Wins === 2 || p2Wins === 2) {
+                card.classList.add("match-finished");
+                card.querySelectorAll(".score-input").forEach((i) => (i.disabled = true));
+            }
+        }
+
+        if (card.classList.contains("match-finished")) {
+            setMatchLabelAction(card, "finished");
+        } else {
+            setMatchLabelAction(card, "none");
+            card.querySelectorAll(".score-input").forEach((inp) => bindScoreInputEvents(inp));
+        }
+    });
 }
 
 async function finalizeMatch(card, winnerIdx) {
@@ -875,20 +1330,23 @@ async function finalizeMatch(card, winnerIdx) {
     finalizingMatches.add(cardId);
     card.classList.add("match-finished");
     
-    
     card.querySelectorAll(".score-input").forEach((i) => (i.disabled = true));
+    setMatchLabelAction(card, "finished");
 
     const rows = card.querySelectorAll(".player-row");
     const winnerName = rows[winnerIdx].querySelector(".player-name").textContent.trim();
     const loserName = rows[winnerIdx === 0 ? 1 : 0].querySelector(".player-name").textContent.trim();
 
-    if (winnerName.includes(" / ")) {
-        const [w1, w2] = winnerName.split(" / ").map(s => s.trim());
-        const [l1, l2] = loserName.split(" / ").map(s => s.trim());
-        if (w1 && l1) await recordMatchResult(w1, l1, activeTournament.id);
-        if (w2 && l2) await recordMatchResult(w2, l2, activeTournament.id);
-    } else {
-        await recordMatchResult(winnerName, loserName, activeTournament.id);
+    if (card.dataset.recordedWinner !== winnerName) {
+        if (winnerName.includes(" / ")) {
+            const [w1, w2] = winnerName.split(" / ").map(s => s.trim());
+            const [l1, l2] = loserName.split(" / ").map(s => s.trim());
+            if (w1 && l1) await recordMatchResult(w1, l1, activeTournament.id);
+            if (w2 && l2) await recordMatchResult(w2, l2, activeTournament.id);
+        } else {
+            await recordMatchResult(winnerName, loserName, activeTournament.id);
+        }
+        card.dataset.recordedWinner = winnerName;
     }
 
     const type = activeTournament?.format || "single";
@@ -1113,16 +1571,15 @@ window.declareChampion = function (name, card = null) {
     window.showToast(`🏆 ${divisionTitle} Champion: ${cleanName}!`, "success");
     saveTournament();
 
-    checkTournamentCompletion();
+    checkTournamentCompletion(true);
 };
 
-async function checkTournamentCompletion() {
+async function checkTournamentCompletion(notify = true) {
     if (!activeTournament || activeTournament.status === "finished") return;
 
     const wrappers = document.querySelectorAll(".category-bracket-wrapper");
-    
+
     if (wrappers.length > 0) {
-        // Multi-category: check if every category has a champion
         const winnersList = [];
         let allCompleted = true;
 
@@ -1137,23 +1594,13 @@ async function checkTournamentCompletion() {
             }
         });
 
-        // When all categories are finished, archive the tournament
-        if (allCompleted && winnersList.length > 0) {
-            const overallWinners = winnersList.join(" | ");
-            window.showToast("🏆 All divisions complete! Archiving tournament...", "success");
-            
-            setTimeout(async () => {
-                await archiveCurrentTournament(overallWinners);
-            }, 2000);
+        if (notify && allCompleted && winnersList.length > 0) {
+            window.showToast("🏆 All divisions complete! Click 'Finish & Archive' when ready.", "success");
         }
     } else {
-        // Single bracket
         const champName = document.querySelector(".champion-name")?.textContent?.trim();
-        if (champName && champName !== "TBD" && champName !== "—") {
-            window.showToast(`🏆 Tournament complete! Archiving...`, "success");
-            setTimeout(async () => {
-                await archiveCurrentTournament(champName);
-            }, 2000);
+        if (notify && champName && champName !== "TBD" && champName !== "—") {
+            window.showToast("🏆 Champion decided! Click 'Finish & Archive' when ready.", "success");
         }
     }
 }
@@ -1199,9 +1646,9 @@ function createMatch(p1, p2, idx, courtName = null) {
                         </div>
                     </div>
                     <div class="score-controls">
-                        <input type="number" class="score-input" placeholder="S1" min="0" max="30" ${d1.isTbd || d2.isTbd ? "disabled" : ""}>
-                        <input type="number" class="score-input" placeholder="S2" min="0" max="30" disabled>
-                        <input type="number" class="score-input" placeholder="S3" min="0" max="30" disabled>
+                        <input type="number" class="score-input" placeholder="S1" min="0" ${d1.isTbd || d2.isTbd ? "disabled" : ""}>
+                        <input type="number" class="score-input" placeholder="S2" min="0" disabled>
+                        <input type="number" class="score-input" placeholder="S3" min="0" disabled>
                     </div>
                 </div>`).join("")}
         </div>`;
@@ -1229,7 +1676,7 @@ function createMatch(p1, p2, idx, courtName = null) {
         });
     } else {
         wrapper.querySelectorAll(".score-input").forEach((inp) => {
-            inp.oninput = () => handleScoreInput(inp);
+            bindScoreInputEvents(inp);
         });
     }
     return wrapper;
@@ -1389,7 +1836,7 @@ async function loadTournamentBracket() {
     if (inputsToLoad) {
         inputsToLoad.forEach((state, i) => { if (inputs[i]) { inputs[i].value = state.v; inputs[i].disabled = state.d; } });
     }
-    inputs.forEach((inp) => { inp.oninput = () => handleScoreInput(inp); });
+    attachMatchControls(display);
 
     if (activeTournament?.winner_name) {
         const cn = display.querySelector(".champion-name"); if (cn) cn.textContent = activeTournament.winner_name;
@@ -1400,22 +1847,49 @@ async function loadTournamentBracket() {
     const savedTime = activeTournament?.start_time || localStorage.getItem("tournament_start_time");
     if (savedTime) startTimer(parseInt(savedTime));
 
-    checkTournamentCompletion();
+    checkTournamentCompletion(false);
 }
 
     // ── ARCHIVE & HISTORY ─────────────────────────────────────────────
-    window.openFinishConfirm = function() {
-    const champName = document.querySelector(".champion-name")?.textContent;
-    if (!champName || champName === "TBD") {
-        showToast("A champion must be decided before finishing!", "error");
-        return;
+window.openFinishConfirm = function() {
+    const wrappers = document.querySelectorAll(".category-bracket-wrapper");
+    let finalWinner = "";
+
+    if (wrappers.length > 0) {
+        const winnersList = [];
+        let allCompleted = true;
+
+        wrappers.forEach(wrapper => {
+            const catName = wrapper.getAttribute("data-category") || "Division";
+            const champName = wrapper.querySelector(".champion-name")?.textContent?.trim();
+
+            if (!champName || champName === "TBD" || champName === "—") {
+                allCompleted = false;
+            } else {
+                winnersList.push(`${catName}: ${champName}`);
+            }
+        });
+
+        if (!allCompleted || winnersList.length === 0) {
+            showToast("All divisions must have a champion before finishing!", "error");
+            return;
+        }
+        finalWinner = winnersList.join(" | ");
+    } else {
+        const champName = document.querySelector(".champion-name")?.textContent?.trim();
+        if (!champName || champName === "TBD" || champName === "—") {
+            showToast("A champion must be decided before finishing!", "error");
+            return;
+        }
+        finalWinner = champName;
     }
+
     openConfirm(
         `<i class='bx bx-check-shield' style='color:var(--primary-color)'></i> Finish Tournament`,
         "Finalize this tournament and archive the results? This will also release the selected courts.",
         "Finish & Archive",
         "var(--primary-color)",
-        () => archiveCurrentTournament(champName)
+        () => archiveCurrentTournament(finalWinner)
     );
 };
 
@@ -1617,6 +2091,7 @@ window.calculateCourtNeeds = async function() {
 function updateAdminUI(isActive) {
     const btnRemove = document.getElementById("btnRemove");
     const btnCloseReg = document.getElementById("btnCloseReg");
+    const btnFinish = document.getElementById("btnFinish");
     const btnCreate = document.querySelector(".btn-create");
     const planningSection = document.getElementById("planningSection");
 
@@ -1637,10 +2112,17 @@ function updateAdminUI(isActive) {
         } else {
             if(btnCloseReg) btnCloseReg.style.display = "none";
         }
+
+        if (status === "ongoing") {
+            if(btnFinish) btnFinish.style.display = "inline-flex";
+        } else {
+            if(btnFinish) btnFinish.style.display = "none";
+        }
     } else {
         if(btnCreate) btnCreate.disabled = false;
         if(btnRemove) btnRemove.style.display = "none";
         if(btnCloseReg) btnCloseReg.style.display = "none";
+        if(btnFinish) btnFinish.style.display = "none";
         if(planningSection) planningSection.style.display = "none";
     }
 }
@@ -1673,6 +2155,7 @@ window.viewArchivedBracket = async function(tournamentId) {
             inp.value = inp.getAttribute('value');
         }
     });
+    displayEl.querySelectorAll(".match-edit-actions").forEach(el => el.remove());
 
     modal.style.display = "flex";
 };

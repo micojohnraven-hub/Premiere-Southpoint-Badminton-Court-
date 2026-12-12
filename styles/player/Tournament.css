@@ -611,6 +611,8 @@
 }
 
 .pay-field input[type="text"],
+.pay-field input[type="tel"],
+.pay-field input[type="number"],
 .pay-select {
     width: 100%;
     padding: 10px 14px;
@@ -625,6 +627,8 @@
 }
 
 .pay-field input[type="text"]:focus,
+.pay-field input[type="tel"]:focus,
+.pay-field input[type="number"]:focus,
 .pay-select:focus {
     border-color: var(--primary-color);
     box-shadow: 0 0 0 3px rgba(5, 185, 5, 0.1);
