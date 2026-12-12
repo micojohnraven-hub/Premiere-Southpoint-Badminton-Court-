@@ -1510,20 +1510,50 @@ async function handleSlotClick(el, blockIndex, status, isPast) {
         return;
     }
 
+    const slotEls = timeSlotsContainer.querySelectorAll('.slot');
+
     if (!selectedRange) {
         selectedRange = { from: blockIndex, to: blockIndex };
-        showAlert("⚠️ Reminder: Strict NO REFUND & NO EXTENSION policy applies to all bookings.", "warning");
+    } else if (selectedRange.from === selectedRange.to) {
+        if (blockIndex === selectedRange.from) {
+            // Clicking the single selected slot again deselects it
+            selectedRange = null;
+        } else {
+            // Clicking any other slot immediately selects the full range between them
+            const minIdx = Math.min(selectedRange.from, blockIndex);
+            const maxIdx = Math.max(selectedRange.from, blockIndex);
+            let hasBlockedInBetween = false;
+
+            for (let i = minIdx; i <= maxIdx; i++) {
+                const s = slotEls[i];
+                if (!s || s.classList.contains('occupied') || s.classList.contains('past')) {
+                    hasBlockedInBetween = true;
+                    break;
+                }
+            }
+
+            if (hasBlockedInBetween) {
+                showAlert("Cannot select across occupied or past slots. Starting new selection.", "warning");
+                selectedRange = { from: blockIndex, to: blockIndex };
+            } else {
+                selectedRange = { from: minIdx, to: maxIdx };
+            }
+        }
     } else if (blockIndex === selectedRange.from - 1) {
         selectedRange.from = blockIndex;
     } else if (blockIndex === selectedRange.to + 1) {
         selectedRange.to = blockIndex;
     } else {
+        // Start a fresh selection when clicking a non-adjacent slot after a range is already chosen
         selectedRange = { from: blockIndex, to: blockIndex };
     }
 
     if (selectedRange) {
         selectedSlots = hours.slice(selectedRange.from, selectedRange.to + 2);
         highlightRange(selectedRange.from, selectedRange.to);
+    } else {
+        selectedSlots = [];
+        highlightRange(-1, -1);
     }
     updateSelectionLabel();
 }
@@ -1550,9 +1580,12 @@ function updateSelectionLabel() {
     if (selectedSlots.length >= 2) {
         const duration = selectedSlots.length - 1;
         const total = duration * getRate();
-        label.innerText = `Selected: ${selectedSlots[0]} – ${selectedSlots[selectedSlots.length - 1]} (${duration}hr/s · ₱${total.toFixed(2)})`;
+        const extendHint = selectedRange && selectedRange.from === selectedRange.to
+            ? ' — click another slot to extend range'
+            : '';
+        label.innerText = `Selected: ${selectedSlots[0]} – ${selectedSlots[selectedSlots.length - 1]} (${duration}hr/s · ₱${total.toFixed(2)})${extendHint}`;
     } else {
-        label.innerText = 'Click a slot to select duration.';
+        label.innerText = 'Click a start slot, then click an end slot to select duration.';
     }
 }
 

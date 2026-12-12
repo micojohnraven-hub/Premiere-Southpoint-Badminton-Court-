@@ -832,7 +832,7 @@ function resetJoinForm() {
 
     if (ref) ref.value = "";
     if (partnerInput) partnerInput.value = "";
-    if (contactInput) contactInput.value = "";
+    if (contactInput) contactInput.value = "09";
     if (clubTeamInput) clubTeamInput.value = "";
     if (catSelect) catSelect.value = "";
     if (partnerField) partnerField.style.display = "none";
@@ -876,10 +876,39 @@ function setupContactNumberInput() {
     }
     contactInput.setAttribute("inputmode", "numeric");
     contactInput.setAttribute("maxlength", "11");
-    contactInput.setAttribute("pattern", "\\d{11}");
+    contactInput.setAttribute("pattern", "09\\d{9}");
 
-    // Block letters, spaces, and symbols as the user types
+    if (!contactInput.value.startsWith("09")) {
+        contactInput.value = "09";
+    }
+
+    // Keep cursor after "09" when focusing
+    contactInput.addEventListener("focus", () => {
+        if (!contactInput.value.startsWith("09")) {
+            contactInput.value = "09";
+        }
+        setTimeout(() => {
+            if (contactInput.selectionStart < 2) {
+                const len = contactInput.value.length;
+                contactInput.setSelectionRange(len, len);
+            }
+        }, 0);
+    });
+
+    // Block deleting "09" and block letters/symbols
     contactInput.addEventListener("keydown", (e) => {
+        const start = contactInput.selectionStart ?? 0;
+        const end = contactInput.selectionEnd ?? 0;
+
+        if (e.key === "Backspace" && start <= 2 && end <= 2) {
+            e.preventDefault();
+            return;
+        }
+        if (e.key === "Delete" && start < 2) {
+            e.preventDefault();
+            return;
+        }
+
         const allowedKeys = [
             "Backspace", "Delete", "Tab", "Escape", "Enter",
             "ArrowLeft", "ArrowRight", "Home", "End"
@@ -888,12 +917,47 @@ function setupContactNumberInput() {
 
         if (!/^\d$/.test(e.key)) {
             e.preventDefault();
+            return;
+        }
+
+        // Prevent typing digits before the "09" prefix
+        if (start < 2 && end < 2) {
+            e.preventDefault();
         }
     });
 
-    // Strip non-digits (handles paste & mobile keyboards) and limit to 11 digits
+    // Handle copy-paste cleanly (e.g., 09171234567, +639171234567, or 9171234567)
+    contactInput.addEventListener("paste", (e) => {
+        e.preventDefault();
+        const pasted = (e.clipboardData || window.clipboardData).getData("text");
+        let digits = pasted.replace(/\D/g, "");
+
+        if (digits.startsWith("639") && digits.length >= 12) {
+            digits = "0" + digits.slice(2);
+        } else if (digits.startsWith("9") && digits.length === 10) {
+            digits = "0" + digits;
+        } else if (!digits.startsWith("09")) {
+            digits = "09" + digits;
+        }
+
+        contactInput.value = digits.slice(0, 11);
+    });
+
+    // Always enforce "09" prefix, digits only, and max 11 digits
     contactInput.addEventListener("input", () => {
-        contactInput.value = contactInput.value.replace(/\D/g, "").slice(0, 11);
+        let digits = contactInput.value.replace(/\D/g, "");
+        if (!digits.startsWith("09")) {
+            if (digits === "" || digits === "0") {
+                digits = "09";
+            } else if (digits.startsWith("9")) {
+                digits = "0" + digits;
+            } else if (digits.startsWith("0")) {
+                digits = "09" + digits.slice(1);
+            } else {
+                digits = "09" + digits;
+            }
+        }
+        contactInput.value = digits.slice(0, 11);
     });
 }
 
@@ -914,9 +978,12 @@ window.submitJoin = async function () {
         setJoinStatus("Please provide your doubles partner's full name.", "error");
         return;
     }
-    if (!contactNumber) { setJoinStatus("Please enter your contact number.", "error"); return; }
-    if (!/^\d{11}$/.test(contactNumber)) {
-        setJoinStatus("Contact number must be exactly 11 digits (numbers only).", "error");
+    if (!contactNumber || contactNumber === "09") {
+        setJoinStatus("Please enter your contact number starting with 09.", "error");
+        return;
+    }
+    if (!/^09\d{9}$/.test(contactNumber)) {
+        setJoinStatus("Contact number must start with 09 and be 11 digits (e.g., 09XXXXXXXXX).", "error");
         return;
     }
 
